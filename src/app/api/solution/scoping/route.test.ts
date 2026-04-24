@@ -10,20 +10,12 @@ const mockSpec: ProductSpec = {
   measurement: { keyMetrics: "K", attribution: "A", roiProof: "R" },
 };
 
-const validArray = [
-  {
-    featureId: "f1",
-    title: "As a user I want X so that Y",
-    acceptanceCriteria: [{ given: "G", when: "W", then: "T" }],
-    priority: "P0",
-  },
-  {
-    featureId: "f2",
-    title: "As a user I want Z so that W",
-    acceptanceCriteria: [{ given: "G", when: "W", then: "T" }],
-    priority: "P1",
-  },
-];
+const validArray = Array.from({ length: 5 }, (_, i) => ({
+  featureId: i % 2 === 0 ? "f1" : "f2",
+  title: `As a user I want X${i} so that Y${i}`,
+  acceptanceCriteria: [{ given: "G", when: "W", then: "T" }],
+  priority: i % 2 === 0 ? "P0" : "P1",
+}));
 
 function geminiResp(payload: unknown) {
   return new Response(
@@ -66,7 +58,7 @@ describe("POST /api/solution/scoping", () => {
     );
     expect(res.status).toBe(200);
     const data = await res.json();
-    expect(data.backlog.stories).toHaveLength(2);
+    expect(data.backlog.stories).toHaveLength(5);
   });
 
   it("retries once with stricter prompt then succeeds", async () => {

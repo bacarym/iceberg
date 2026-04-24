@@ -404,6 +404,16 @@ const BACKLOG_PRIORITY_LABELS: Record<"P0" | "P1" | "P2", string> = {
   P2: "P2 — Nice to have",
 };
 
+/**
+ * Backslash-escape markdown control chars so LLM-generated strings can't break
+ * the list rendering of the exported backlog. Covers the chars that matter for
+ * our output shape: bold/italic markers, code/fence, links, headers, quotes,
+ * table pipes, tildes, and backslash itself.
+ */
+function escapeMarkdown(s: string): string {
+  return s.replace(/[\\`*_#>\[\]|~]/g, (ch) => `\\${ch}`);
+}
+
 export function backlogToMarkdown(backlog: Backlog, projectName: string): string {
   const lines: string[] = [];
   lines.push(`# ${projectName} — Product Backlog`);
@@ -419,10 +429,12 @@ export function backlogToMarkdown(backlog: Backlog, projectName: string): string
     lines.push(`## ${BACKLOG_PRIORITY_LABELS[level]}`);
     lines.push("");
     for (const s of stories) {
-      lines.push(`- [ ] **${s.title}**${s.estimate ? ` _(${s.estimate})_` : ""}`);
-      if (s.description) lines.push(`  - _${s.description}_`);
+      lines.push(`- [ ] **${escapeMarkdown(s.title)}**${s.estimate ? ` _(${s.estimate})_` : ""}`);
+      if (s.description) lines.push(`  - _${escapeMarkdown(s.description)}_`);
       for (const ac of s.acceptanceCriteria) {
-        lines.push(`  - [ ] **Given** ${ac.given}, **when** ${ac.when}, **then** ${ac.then}`);
+        lines.push(
+          `  - [ ] **Given** ${escapeMarkdown(ac.given)}, **when** ${escapeMarkdown(ac.when)}, **then** ${escapeMarkdown(ac.then)}`,
+        );
       }
     }
     lines.push("");

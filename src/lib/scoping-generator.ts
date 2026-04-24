@@ -200,6 +200,9 @@ function isStoryShape(v: unknown): v is {
   );
 }
 
+const MIN_BACKLOG_STORIES = 5;
+const MAX_BACKLOG_STORIES = 15;
+
 export function parseBacklogJSON(raw: string, projectId: string): Backlog | null {
   let arr: unknown;
   try {
@@ -208,6 +211,7 @@ export function parseBacklogJSON(raw: string, projectId: string): Backlog | null
     return null;
   }
   if (!Array.isArray(arr) || arr.length === 0) return null;
+  if (arr.length < MIN_BACKLOG_STORIES || arr.length > MAX_BACKLOG_STORIES) return null;
   if (!arr.every(isStoryShape)) return null;
 
   const stories: BacklogStory[] = arr.map((s) => ({

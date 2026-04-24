@@ -52,6 +52,92 @@ describe("backlogToMarkdown", () => {
     const md = backlogToMarkdown(backlog, "Project X");
     expect(md).not.toContain("## P2");
   });
+
+  it("escapes markdown control chars in story titles", () => {
+    const bk: Backlog = {
+      id: "bk",
+      projectId: "p",
+      generatedAt: "2026-04-24T10:00:00.000Z",
+      stories: [
+        {
+          id: "s",
+          title: "As a **bold** user, I want `code` > [link] so that X",
+          priority: "P0",
+          acceptanceCriteria: [],
+        },
+      ],
+    };
+    const md = backlogToMarkdown(bk, "Proj");
+    expect(md).toContain(
+      "\\*\\*bold\\*\\* user, I want \\`code\\` \\> \\[link\\]",
+    );
+    expect(md).not.toContain("**bold**");
+    expect(md).not.toContain("`code`");
+  });
+
+  it("escapes markdown control chars in descriptions and AC fields", () => {
+    const bk: Backlog = {
+      id: "bk",
+      projectId: "p",
+      generatedAt: "2026-04-24T10:00:00.000Z",
+      stories: [
+        {
+          id: "s",
+          title: "Plain title",
+          description: "A *very* important note | with pipe",
+          priority: "P0",
+          acceptanceCriteria: [
+            { id: "ac", given: "user > admin", when: "_clicks_ #button", then: "~success~" },
+          ],
+        },
+      ],
+    };
+    const md = backlogToMarkdown(bk, "Proj");
+    expect(md).toContain("\\*very\\*");
+    expect(md).toContain("\\|");
+    expect(md).toContain("user \\> admin");
+    expect(md).toContain("\\_clicks\\_ \\#button");
+    expect(md).toContain("\\~success\\~");
+  });
+
+  it("leaves plain titles unchanged (no stray escapes)", () => {
+    const bk: Backlog = {
+      id: "bk",
+      projectId: "p",
+      generatedAt: "2026-04-24T10:00:00.000Z",
+      stories: [
+        {
+          id: "s",
+          title: "As a user, I want the plain title, so that nothing breaks",
+          priority: "P0",
+          acceptanceCriteria: [],
+        },
+      ],
+    };
+    const md = backlogToMarkdown(bk, "Project Y");
+    expect(md).toContain(
+      "- [ ] **As a user, I want the plain title, so that nothing breaks**",
+    );
+    expect(md).not.toContain("\\");
+  });
+
+  it("does NOT escape markdown control chars in the project name", () => {
+    const bk: Backlog = {
+      id: "bk",
+      projectId: "p",
+      generatedAt: "2026-04-24T10:00:00.000Z",
+      stories: [
+        {
+          id: "s",
+          title: "Plain",
+          priority: "P0",
+          acceptanceCriteria: [],
+        },
+      ],
+    };
+    const md = backlogToMarkdown(bk, "My *Fancy* Project");
+    expect(md).toContain("# My *Fancy* Project — Product Backlog");
+  });
 });
 
 const mockBrief: Brief = {

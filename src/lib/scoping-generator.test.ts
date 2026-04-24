@@ -65,27 +65,32 @@ describe("scoping-generator", () => {
   });
 
   describe("parseBacklogJSON", () => {
-    const validArray = JSON.stringify([
-      {
-        featureId: "f1",
-        title: "As a user I want X so that Y",
-        description: "desc",
-        acceptanceCriteria: [{ given: "G", when: "W", then: "T" }],
-        priority: "P0",
-        estimate: "M",
-      },
-      {
-        featureId: "f2",
-        title: "As an admin I want Z so that W",
-        acceptanceCriteria: [{ given: "G", when: "W", then: "T" }],
-        priority: "P1",
-      },
-    ]);
+    const validStory = (i: number) => ({
+      featureId: `f${i}`,
+      title: `As a user I want X${i} so that Y${i}`,
+      acceptanceCriteria: [{ given: "G", when: "W", then: "T" }],
+      priority: i % 2 === 0 ? "P0" : "P1",
+    });
+    const makeStoryArray = (n: number) =>
+      JSON.stringify(Array.from({ length: n }, (_, i) => validStory(i)));
+
+    const validArray = makeStoryArray(5);
 
     it("parses valid array, assigns IDs", () => {
-      const bk = parseBacklogJSON(validArray, "proj_1");
+      const rich = JSON.stringify([
+        {
+          featureId: "f1",
+          title: "As a user I want X so that Y",
+          description: "desc",
+          acceptanceCriteria: [{ given: "G", when: "W", then: "T" }],
+          priority: "P0",
+          estimate: "M",
+        },
+        ...Array.from({ length: 4 }, (_, i) => validStory(i + 2)),
+      ]);
+      const bk = parseBacklogJSON(rich, "proj_1");
       expect(bk).not.toBeNull();
-      expect(bk?.stories).toHaveLength(2);
+      expect(bk?.stories).toHaveLength(5);
       expect(bk?.stories[0].id).toMatch(/^story_/);
       expect(bk?.stories[0].acceptanceCriteria[0].id).toMatch(/^ac_/);
     });
@@ -104,34 +109,56 @@ describe("scoping-generator", () => {
     });
 
     it("rejects story without acceptanceCriteria", () => {
-      const bad = JSON.stringify([{ title: "t", priority: "P0" }]);
+      const bad = JSON.stringify(
+        Array.from({ length: 5 }, (_, i) =>
+          i === 0 ? { title: "t", priority: "P0" } : validStory(i + 1),
+        ),
+      );
       expect(parseBacklogJSON(bad, "p")).toBeNull();
     });
 
     it("rejects story with invalid priority (e.g. P3)", () => {
-      const bad = JSON.stringify([{
-        title: "t",
-        priority: "P3",
-        acceptanceCriteria: [{ given: "g", when: "w", then: "t" }],
-      }]);
+      const bad = JSON.stringify(
+        Array.from({ length: 5 }, (_, i) =>
+          i === 0
+            ? {
+                title: "t",
+                priority: "P3",
+                acceptanceCriteria: [{ given: "g", when: "w", then: "t" }],
+              }
+            : validStory(i + 1),
+        ),
+      );
       expect(parseBacklogJSON(bad, "p")).toBeNull();
     });
 
     it("rejects AC missing a required field", () => {
-      const bad = JSON.stringify([{
-        title: "t",
-        priority: "P0",
-        acceptanceCriteria: [{ given: "only given" }],
-      }]);
+      const bad = JSON.stringify(
+        Array.from({ length: 5 }, (_, i) =>
+          i === 0
+            ? {
+                title: "t",
+                priority: "P0",
+                acceptanceCriteria: [{ given: "only given" }],
+              }
+            : validStory(i + 1),
+        ),
+      );
       expect(parseBacklogJSON(bad, "p")).toBeNull();
     });
 
     it("rejects non-string title", () => {
-      const bad = JSON.stringify([{
-        title: 42,
-        priority: "P0",
-        acceptanceCriteria: [{ given: "g", when: "w", then: "t" }],
-      }]);
+      const bad = JSON.stringify(
+        Array.from({ length: 5 }, (_, i) =>
+          i === 0
+            ? {
+                title: 42,
+                priority: "P0",
+                acceptanceCriteria: [{ given: "g", when: "w", then: "t" }],
+              }
+            : validStory(i + 1),
+        ),
+      );
       expect(parseBacklogJSON(bad, "p")).toBeNull();
     });
 
@@ -141,14 +168,36 @@ describe("scoping-generator", () => {
     });
 
     it("tolerates missing optional fields", () => {
-      const minimal = JSON.stringify([{
-        title: "t",
-        priority: "P0",
-        acceptanceCriteria: [{ given: "g", when: "w", then: "t" }],
-      }]);
+      const minimal = JSON.stringify(
+        Array.from({ length: 5 }, () => ({
+          title: "t",
+          priority: "P0",
+          acceptanceCriteria: [{ given: "g", when: "w", then: "t" }],
+        })),
+      );
       const bk = parseBacklogJSON(minimal, "p");
       expect(bk).not.toBeNull();
       expect(bk?.stories[0].description).toBeUndefined();
+    });
+
+    it("rejects fewer than 5 stories", () => {
+      expect(parseBacklogJSON(makeStoryArray(4), "p")).toBeNull();
+    });
+
+    it("rejects more than 15 stories", () => {
+      expect(parseBacklogJSON(makeStoryArray(16), "p")).toBeNull();
+    });
+
+    it("accepts exactly 5 stories (lower bound)", () => {
+      const bk = parseBacklogJSON(makeStoryArray(5), "p");
+      expect(bk).not.toBeNull();
+      expect(bk?.stories).toHaveLength(5);
+    });
+
+    it("accepts exactly 15 stories (upper bound)", () => {
+      const bk = parseBacklogJSON(makeStoryArray(15), "p");
+      expect(bk).not.toBeNull();
+      expect(bk?.stories).toHaveLength(15);
     });
   });
 
