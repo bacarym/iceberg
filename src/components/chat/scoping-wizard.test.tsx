@@ -1,0 +1,133 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent } from "@testing-library/react";
+import { ScopingWizard } from "./scoping-wizard";
+import type { Backlog, BacklogStory } from "@/types";
+
+function makeStory(id: string, title: string): BacklogStory {
+  return {
+    id,
+    title,
+    priority: "P0",
+    acceptanceCriteria: [{ id: `ac_${id}`, given: "G", when: "W", then: "T" }],
+  };
+}
+
+function makeBacklog(stories: BacklogStory[]): Backlog {
+  return {
+    id: "bkl_1",
+    projectId: "proj_1",
+    generatedAt: new Date().toISOString(),
+    stories,
+  };
+}
+
+const baseProps = {
+  projectName: "Test",
+  projectId: "proj_1",
+  productSpecForRefine: undefined,
+  onUpdateStory: vi.fn(),
+  onSplitStory: vi.fn(),
+  onDeleteStory: vi.fn(),
+  onRegenerateBacklog: vi.fn(),
+};
+
+describe("<ScopingWizard>", () => {
+  beforeEach(() => {
+    baseProps.onUpdateStory.mockClear();
+    baseProps.onSplitStory.mockClear();
+    baseProps.onDeleteStory.mockClear();
+    baseProps.onRegenerateBacklog.mockClear();
+  });
+
+  it("renders the first story by default", () => {
+    const backlog = makeBacklog([makeStory("s1", "Story A"), makeStory("s2", "Story B")]);
+    render(<ScopingWizard backlog={backlog} {...baseProps} />);
+    expect(screen.getByText(/Story 1 of 2/)).toBeDefined();
+    expect(screen.getByDisplayValue("Story A")).toBeDefined();
+  });
+
+  it("Next/Previous navigation clamps to valid range", () => {
+    const backlog = makeBacklog([makeStory("s1", "A"), makeStory("s2", "B")]);
+    render(<ScopingWizard backlog={backlog} {...baseProps} />);
+
+    fireEvent.click(screen.getByText(/◀ Previous/));
+    expect(screen.getByText(/Story 1 of 2/)).toBeDefined();
+
+    fireEvent.click(screen.getByText(/Next ▶/));
+    expect(screen.getByText(/Story 2 of 2/)).toBeDefined();
+
+    fireEvent.click(screen.getByText(/Next ▶/));
+    expect(screen.getByText(/Story 2 of 2/)).toBeDefined();
+  });
+
+  it("editing the title triggers onUpdateStory with the patch", () => {
+    const backlog = makeBacklog([makeStory("s1", "Original")]);
+    render(<ScopingWizard backlog={backlog} {...baseProps} />);
+    const textarea = screen.getByDisplayValue("Original");
+    fireEvent.change(textarea, { target: { value: "Rewritten title" } });
+    expect(baseProps.onUpdateStory).toHaveBeenCalledWith("s1", { title: "Rewritten title" });
+  });
+
+  it("changing priority select calls onUpdateStory", () => {
+    const backlog = makeBacklog([makeStory("s1", "A")]);
+    render(<ScopingWizard backlog={backlog} {...baseProps} />);
+    const priority = screen.getAllByDisplayValue("P0")[0];
+    fireEvent.change(priority, { target: { value: "P1" } });
+    expect(baseProps.onUpdateStory).toHaveBeenCalledWith("s1", { priority: "P1" });
+  });
+
+  it("Delete opens a modal and only calls onDeleteStory on confirm", () => {
+    const backlog = makeBacklog([makeStory("s1", "A"), makeStory("s2", "B")]);
+    render(<ScopingWizard backlog={backlog} {...baseProps} />);
+
+    fireEvent.click(screen.getByText(/🗑 Delete/));
+    expect(screen.getByText(/Delete this story\?/)).toBeDefined();
+    expect(baseProps.onDeleteStory).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(baseProps.onDeleteStory).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText(/🗑 Delete/));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(baseProps.onDeleteStory).toHaveBeenCalledWith("s1");
+  });
+
+  it("shows empty-state when backlog has no stories", () => {
+    const backlog = makeBacklog([]);
+    render(<ScopingWizard backlog={backlog} {...baseProps} />);
+    expect(screen.getByText(/No stories in the backlog/i)).toBeDefined();
+  });
+
+  it("safeIndex clamps when stories array shrinks", () => {
+    const backlog = makeBacklog([makeStory("s1", "A"), makeStory("s2", "B"), makeStory("s3", "C")]);
+    const { rerender } = render(<ScopingWizard backlog={backlog} {...baseProps} />);
+    fireEvent.click(screen.getByText(/Next ▶/));
+    fireEvent.click(screen.getByText(/Next ▶/));
+    expect(screen.getByText(/Story 3 of 3/)).toBeDefined();
+    const shrunk = makeBacklog([makeStory("s1", "A")]);
+    rerender(<ScopingWizard backlog={shrunk} {...baseProps} />);
+    expect(screen.getByText(/Story 1 of 1/)).toBeDefined();
+  });
+
+  it("Table mode toggle shows all stories", () => {
+    const backlog = makeBacklog([makeStory("s1", "A"), makeStory("s2", "B"), makeStory("s3", "C")]);
+    render(<ScopingWizard backlog={backlog} {...baseProps} />);
+    fireEvent.click(screen.getByText("Table"));
+    expect(screen.getByText("A")).toBeDefined();
+    expect(screen.getByText("B")).toBeDefined();
+    expect(screen.getByText("C")).toBeDefined();
+  });
+
+  it("Regenerate button opens confirm modal, calls onRegenerateBacklog only on confirm", () => {
+    const backlog = makeBacklog([makeStory("s1", "A")]);
+    render(<ScopingWizard backlog={backlog} {...baseProps} />);
+    // Header "Regenerate" button — opens modal
+    const headerRegenButtons = screen.getAllByRole("button", { name: /Regenerate/ });
+    fireEvent.click(headerRegenButtons[0]);
+    expect(screen.getByText(/Regenerate backlog\?/)).toBeDefined();
+    // Modal "Regenerate" button — confirms (last rendered with that label)
+    const allRegen = screen.getAllByRole("button", { name: "Regenerate" });
+    fireEvent.click(allRegen[allRegen.length - 1]);
+    expect(baseProps.onRegenerateBacklog).toHaveBeenCalled();
+  });
+});

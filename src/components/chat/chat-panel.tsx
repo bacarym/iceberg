@@ -10,7 +10,8 @@ import { ResearchSummary } from "./research-summary";
 import { SolutionProgress } from "./solution-progress";
 import { SolutionFinale } from "./solution-finale";
 import { BriefPreview } from "./brief-preview";
-import type { Brief, Message, Phase, ResearchReport, ResearchProblem } from "@/types";
+import { ScopingWizard } from "./scoping-wizard";
+import type { Backlog, Brief, Message, Phase, ResearchReport, ResearchProblem } from "@/types";
 import { useProjectStore } from "@/store/project-store";
 
 interface ChatPanelProps {
@@ -48,12 +49,31 @@ export function ChatPanel({
   const config = phaseConfig[currentPhase];
   const [showResearch, setShowResearch] = useState(false);
   
-  const { getCurrentProject, topic, updateDocumentByTitle, addMessage, getResearchReport, setResearchReport, getSolutionState, setBrief, getBrief, clearBrief } = useProjectStore();
+  const {
+    getCurrentProject,
+    topic,
+    updateDocumentByTitle,
+    addMessage,
+    getResearchReport,
+    setResearchReport,
+    getSolutionState,
+    setBrief,
+    getBrief,
+    clearBrief,
+    setBacklog,
+    getBacklog,
+    updateStory,
+    splitStory,
+    deleteStory,
+    clearBacklog,
+  } = useProjectStore();
   const project = getCurrentProject();
   const brief = getBrief();
+  const backlog = getBacklog();
 
   const [isGenerating, setIsGenerating] = useState<"brief" | "backlog" | null>(null);
   const [briefError, setBriefError] = useState<string | null>(null);
+  const [backlogError, setBacklogError] = useState<string | null>(null);
 
   const handleGenerateBrief = async () => {
     const proj = getCurrentProject();
@@ -94,6 +114,41 @@ export function ChatPanel({
   const handleRegenerateBrief = async () => {
     clearBrief();
     await handleGenerateBrief();
+  };
+
+  const handleGenerateBacklog = async () => {
+    const proj = getCurrentProject();
+    if (!proj || !proj.productSpec) return;
+    setIsGenerating("backlog");
+    setBacklogError(null);
+    try {
+      const res = await fetch("/api/solution/scoping", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          projectId: proj.id,
+          projectName: proj.name,
+          productSpec: proj.productSpec,
+          mvpFeatures: proj.brief?.mvpFeatures,
+          selectedProblem: useProjectStore.getState().getSelectedProblem() || undefined,
+        }),
+      });
+      if (!res.ok) {
+        const err = (await res.json()) as { error?: string };
+        throw new Error(err.error || "Scoping generation failed");
+      }
+      const data = (await res.json()) as { backlog: Backlog };
+      setBacklog(data.backlog);
+    } catch (err) {
+      setBacklogError((err as Error).message);
+    } finally {
+      setIsGenerating(null);
+    }
+  };
+
+  const handleRegenerateBacklog = async () => {
+    clearBacklog();
+    await handleGenerateBacklog();
   };
 
   const solutionComplete = !!project?.solutionState?.isComplete;
@@ -366,22 +421,31 @@ export function ChatPanel({
           </div>
         )}
 
-        {/* Solution Finalization — Brief fork at end of Level 5 */}
+        {/* Solution Finalization — Brief + Scoping fork at end of Level 5 */}
         {showSolutionFinale && project && (
           <div className="p-6">
             <div className="max-w-3xl mx-auto space-y-4">
               <SolutionFinale
                 hasBrief={!!brief}
-                hasBacklog={false}
+                hasBacklog={!!backlog}
                 isGenerating={isGenerating}
                 onGenerateBrief={handleGenerateBrief}
-                onGenerateBacklog={() => {}}
+                onGenerateBacklog={handleGenerateBacklog}
                 briefGeneratedAt={brief?.generatedAt}
+                backlogGeneratedAt={backlog?.generatedAt}
               />
               {briefError && (
                 <div className="p-3 bg-error-muted border border-error/30 text-error rounded-xl text-sm flex items-center justify-between">
                   <span>{briefError}</span>
                   <button onClick={handleGenerateBrief} className="underline font-medium">
+                    Retry
+                  </button>
+                </div>
+              )}
+              {backlogError && (
+                <div className="p-3 bg-error-muted border border-error/30 text-error rounded-xl text-sm flex items-center justify-between">
+                  <span>{backlogError}</span>
+                  <button onClick={handleGenerateBacklog} className="underline font-medium">
                     Retry
                   </button>
                 </div>
@@ -392,6 +456,19 @@ export function ChatPanel({
                   projectName={project.name}
                   onRegenerate={handleRegenerateBrief}
                   isRegenerating={isGenerating === "brief"}
+                />
+              )}
+              {backlog && (
+                <ScopingWizard
+                  backlog={backlog}
+                  projectName={project.name}
+                  projectId={project.id}
+                  onUpdateStory={updateStory}
+                  onSplitStory={splitStory}
+                  onDeleteStory={deleteStory}
+                  onRegenerateBacklog={handleRegenerateBacklog}
+                  productSpecForRefine={project.productSpec}
+                  isRegenerating={isGenerating === "backlog"}
                 />
               )}
             </div>

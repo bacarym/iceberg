@@ -8,3 +8,4 @@ export { ResearchSummary } from "./research-summary";
 export { SolutionProgress } from "./solution-progress";
 export { SolutionFinale } from "./solution-finale";
 export { BriefPreview, SimpleMarkdown } from "./brief-preview";
+export { ScopingWizard } from "./scoping-wizard";

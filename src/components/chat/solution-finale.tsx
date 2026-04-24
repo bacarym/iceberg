@@ -85,23 +85,25 @@ export function SolutionFinale({
         {!hasBacklog && (
           <button
             onClick={onGenerateBacklog}
-            disabled
-            title="Coming soon in Milestone 2"
+            disabled={isGenerating !== null}
             className={cn(
-              "text-left bg-bg-secondary/50 border border-line/50 rounded-xl p-4 opacity-60 cursor-not-allowed",
+              "group text-left bg-bg-secondary hover:bg-primary-muted disabled:opacity-60 disabled:cursor-not-allowed border border-line rounded-xl p-4 transition-all",
               "flex flex-col gap-2",
             )}
           >
             <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-lg bg-fg-muted/10 flex items-center justify-center">
-                <Icons.zap className="w-4 h-4 text-fg-muted" />
+              <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center">
+                <Icons.zap className="w-4 h-4 text-primary" />
               </div>
-              <span className="font-medium text-fg-muted">Enter Scoping Mode</span>
+              <span className="font-medium text-fg">Enter Scoping Mode</span>
+              {isGenerating === "backlog" && (
+                <Icons.loading className="w-4 h-4 animate-spin text-primary ml-auto" />
+              )}
             </div>
             <p className="text-sm text-fg-muted">
               Decompose MVP features into user stories with Given/When/Then acceptance.
             </p>
-            <span className="text-xs text-fg-muted mt-1">Coming in M2</span>
+            <span className="text-xs text-fg-muted mt-1">~45 seconds</span>
           </button>
         )}
       </div>
