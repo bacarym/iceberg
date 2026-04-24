@@ -1,7 +1,7 @@
 # Agent Handoff — Iceberg
 
 > **Entry point for any AI agent resuming work on this repo.** Read this first.
-> Last updated: 2026-04-24 (end of deep-work session that shipped Solution Finalization + Research v2 M1–M2).
+> Last updated: 2026-04-24 (late evening — shipped Research v2 M3 + Solution QA follow-ups; both tracks now feature-complete).
 
 ---
 
@@ -21,15 +21,20 @@ No auth, no backend — single-user / small-team localStorage-based. **Branch:**
 
 **All green:**
 
-- **`npm test`** → 23 files, 181 tests pass, ~2.5s.
+- **`npm test`** → 25 files, 208 tests pass, ~2.5s.
 - **`npx tsc --noEmit`** → clean.
-- **`npm run build`** → exit 0 in 7.6s. 14 routes compiled.
+- **`npm run build`** → exit 0 in ~8s. 14 routes compiled.
 
 **Branch:** `research-v2` (local only; no remote push yet — no remote is configured).
 
 **Commits in this session** (newest → oldest; full history via `git log --oneline -25`):
 
 ```
+4205cd3 fix(solution): enforce 5-15 stories in parseBacklogJSON + escape markdown in backlogToMarkdown
+5f5763b refactor(solution): extract shared lib/gemini-client, dedupe 3 solution routes
+c44379e feat(research-v2): M3 — rerun-agent + add-agent actions, userAgentCatalog, cleanup cron
+09ea4bf docs(agents): add server restart gotchas
+878ca75 docs: add AGENTS.md handoff + replace Next.js boilerplate README
 a4b532e test(research-v2): fix hn-algolia assertion typo
 c6b5313 chore(research-v2): remove unused destructured vars after DeepResearch removal
 5f54271 docs(research-v2): M2 status doc
@@ -95,29 +100,37 @@ Status M2: `docs/research-v2/milestone-2-done.md`
 
 ---
 
+### Track A — Research v2 (M3 — FEATURE COMPLETE, shipped this session)
+
+Status: `docs/research-v2/milestone-3-done.md`
+
+- **`rerun-agent` action** on `POST /api/research/run` — replace (default) or keep-previous (deep-clones the prior `PlannedAgent` into `run.archivedAgents: PlannedAgent[]`). 404/409 guards, fire-and-forget via microtask.
+- **`add-agent` action** on `POST /api/research/run` — duplicate-id rejection, forces `status:"pending"` + `addedAt`. Same microtask pattern. No catalog validation (explicit support for user custom agents).
+- **Orchestrator refactor**: `runOneAgent` (private) → exported `runSingleAgent`; new exported `finalizeRunState(run, hooks)` reused by `runPlan` + single-agent paths.
+- **`userAgentCatalog`** in the Zustand store — `saveUserAgent` / `deleteUserAgent` / `getUserAgentCatalog`, persisted via `partialize`.
+- **Cleanup cron** — `src/lib/research/cleanup-scheduler.ts` exports `maybeCleanup(ttlMs = 24h)`. Debounced to max 1/h per process, errors swallowed. Invoked from `/research/{plan,run,run/[runId]}` handlers.
+- **Types**: added `archivedAgents?: PlannedAgent[]` on `ResearchRun`.
+
+### Track B — Solution follow-ups (shipped this session)
+
+- **`src/lib/gemini-client.ts`** — shared `callGemini({ apiKey, prompt, strictHint, temperature, maxOutputTokens, model, responseMimeType })`. Brief / scoping / scoping-refine routes now use it; temperature (0.4/0.5/0.6) and `maxOutputTokens` (4000/4000/1500) preserved per route. `GEMINI_MODEL` is now resolved per call (fixes the module-load staleness foot-gun).
+- **5-15 stories enforcement** — `parseBacklogJSON` returns `null` outside `[5, 15]`; failure falls through to the existing retry + friendly-error path.
+- **Markdown escape** — `backlogToMarkdown` now escapes `\ ` `` ` `` `* _ # > [ ] | ~` in story `title` / `description` and AC `given` / `when` / `then`. `projectName` passes through unchanged.
+
 ## What's NOT shipped (known limits / next candidates)
 
-These are explicitly out of scope for what we just did. Pick up here if resuming.
+Both Research v2 and Solution Finalization are feature-complete. Optional follow-ups only.
 
-### Research v2 — Milestone 3 (re-run, custom agents, polish)
+### Research v2 — optional polish
 
-Still TBD (spec §13 Milestone 3). Features:
-- Re-run a single agent on a completed run (keep-previous vs. replace).
-- Add a new custom agent to a completed run; save to a user-level catalog (`userAgentCatalog` in the store).
-- Cleanup cron for `.runs/*.json` (24h TTL).
-- Test coverage check: `lib/research/` ≥ 70% line coverage.
-- Smoke E2E scenario (optional).
+- **Coverage metric**: spec targeted ≥ 70% line coverage on `lib/research/`. Not measured — run `npx vitest run --coverage src/lib/research/` to get a number and backfill tests if needed.
+- **`keep-previous` merge semantic**: spec §7.4 mentions an "append new items, dedupe by URL" alternative. We shipped the simpler archive-snapshot model. Merge variant can be added later without schema change.
+- **Smoke E2E** — not added. `docs/research-v2/milestone-3-done.md` has a manual verification recipe.
 
-API skeleton is already in place (`POST /api/research/run` accepts `action: "rerun-agent" | "add-agent"` — they currently return `501 Not yet supported in M1`; Track A M2 added `cancel` action but not rerun/add-agent yet — verify via the route file before resuming).
+### Solution Finalization — optional
 
-### Solution Finalization — follow-ups
-
-Deferred from QA review (see `docs/superpowers/plans/2026-04-24-solution-qa-review.md`):
-- Extract a shared `src/lib/gemini-client.ts` helper to dedupe `callGemini` across the 3 solution routes (post-refactor, not urgent — currently copy-pasted).
-- Spec §9.1 says "Gemini 4xx/5xx → 502", our routes return 500 in the catch block — intentional for consistency with existing `/api/chat` and `/api/solution/analyze`. Align if/when standardizing.
-- Consider enforcing "5-15 stories" range in `parseBacklogJSON` (currently permissive).
-- Escape markdown control chars (`**`, `>`, backticks) in `backlogToMarkdown` if story titles can contain them.
-- Playwright E2E scenario (complete Level 5 → generate brief → export .md) — tagged as stretch goal.
+- Playwright E2E scenario (complete Level 5 → generate brief → export .md) — stretch goal tagged in QA review.
+- Spec §9.1 "Gemini 4xx/5xx → 502" mismatch with our `500` — kept for consistency with `/api/chat` and `/api/solution/analyze`. Revisit when standardizing error codes repo-wide.
 
 ### Non-goals (not planned, don't start without user OK)
 
@@ -203,15 +216,17 @@ src/
 │   ├── sidebar/                                   # phase navigation
 │   └── ui/icons.tsx                               # Icons object backed by lucide-react
 ├── lib/
-│   ├── brief-generator.ts                         # NEW
-│   ├── scoping-generator.ts                       # NEW
-│   ├── export.ts                                  # markdown/PDF export helpers (extended)
+│   ├── gemini-client.ts                           # shared callGemini helper (used by all solution routes)
+│   ├── brief-generator.ts                         # brief prompt + JSON parser + markdown serializer
+│   ├── scoping-generator.ts                       # backlog prompt + parsers; enforces 5-15 stories
+│   ├── export.ts                                  # markdown/PDF export helpers (escapes markdown in backlog)
 │   ├── research/
 │   │   ├── catalog.ts                             # AGENT_CATALOG (8 agents)
 │   │   ├── planner.ts                             # Gemini → ResearchRun draft
-│   │   ├── orchestrator.ts                        # parallel exec + Tavily fallback
+│   │   ├── orchestrator.ts                        # runSingleAgent + finalizeRunState + runPlan; Tavily fallback
 │   │   ├── synthesizer.ts                         # per-agent analyze + final synthesis
-│   │   ├── run-store.ts                           # race-safe FS persistence
+│   │   ├── run-store.ts                           # race-safe FS persistence + cleanupStaleRuns
+│   │   ├── cleanup-scheduler.ts                   # debounced maybeCleanup() invoked from research handlers
 │   │   └── sources/
 │   │       ├── types.ts, index.ts, bootstrap.ts   # SourceModule + registry
 │   │       ├── apify-client.ts                    # shared polling/timeout/abort
@@ -221,9 +236,9 @@ src/
 │   │       └── __fixtures__/                      # real-shape test fixtures
 │   └── utils.ts
 ├── store/
-│   └── project-store.ts                           # Zustand + localStorage; brief/backlog actions added
+│   └── project-store.ts                           # Zustand + localStorage; brief/backlog + userAgentCatalog
 └── types/
-    └── index.ts                                   # single source of truth for all types
+    └── index.ts                                   # single source of truth; ResearchRun.archivedAgents
 ```
 
 ---
@@ -234,8 +249,8 @@ If you're a new agent (or future-me) picking this up:
 
 1. Read this file.
 2. `git status` and `git log --oneline -10` — confirm no uncommitted work and where we are.
-3. `npm test && npx tsc --noEmit && npm run build` — confirm everything still green.
-4. Decide what to work on from the **Not shipped** section above. Most likely next step: **Research v2 M3** (re-run / add-agent / user catalog) since Solution Finalization is feature-complete.
+3. `npm test && npx tsc --noEmit && npm run build` — confirm everything still green (should be 208 tests pass).
+4. Both Research v2 and Solution Finalization are feature-complete. The **Not shipped** section above lists optional polish (coverage metric, merge-semantic variant of keep-previous rerun, Playwright E2E). Ask the user what's next if unclear.
 5. If starting a substantial new feature, run the brainstorming flow (`docs/superpowers/specs/`) first, don't jump to code.
 
 ## How to talk to the user
