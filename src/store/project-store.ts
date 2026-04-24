@@ -45,6 +45,13 @@ interface ProjectState {
   setResearchReport: (report: ResearchReport) => void;
   getResearchReport: () => ResearchReport | undefined;
 
+  // Research v2 Actions (runs)
+  createResearchRun: (run: import("@/types").ResearchRun) => void;
+  updateResearchRun: (runId: string, patch: Partial<import("@/types").ResearchRun>) => void;
+  getResearchRuns: () => import("@/types").ResearchRun[];
+  getLatestRun: () => import("@/types").ResearchRun | null;
+  wrapLegacyRunIfNeeded: () => void;
+
   // Brief Actions (Solution finalization)
   setBrief: (brief: import("@/types").Brief) => void;
   getBrief: () => import("@/types").Brief | undefined;
@@ -557,6 +564,78 @@ export const useProjectStore = create<ProjectState>()(
       getResearchReport: () => {
         const project = get().getCurrentProject();
         return project?.researchReport;
+      },
+
+      createResearchRun: (run) => {
+        const { currentProjectId } = get();
+        if (!currentProjectId) return;
+        set((state) => ({
+          projects: state.projects.map((p) => {
+            if (p.id !== currentProjectId) return p;
+            const runs = p.researchRuns ?? [];
+            return {
+              ...p,
+              researchRuns: [run, ...runs],
+              updatedAt: new Date(),
+            };
+          }),
+        }));
+      },
+
+      updateResearchRun: (runId, patch) => {
+        const { currentProjectId } = get();
+        if (!currentProjectId) return;
+        set((state) => ({
+          projects: state.projects.map((p) => {
+            if (p.id !== currentProjectId) return p;
+            const runs = (p.researchRuns ?? []).map((r) =>
+              r.id === runId ? { ...r, ...patch } : r,
+            );
+            const latest = runs[0];
+            return {
+              ...p,
+              researchRuns: runs,
+              researchReport: latest?.report ?? p.researchReport,
+              updatedAt: new Date(),
+            };
+          }),
+        }));
+      },
+
+      getResearchRuns: () => {
+        const proj = get().getCurrentProject();
+        return proj?.researchRuns ?? [];
+      },
+
+      getLatestRun: () => {
+        const proj = get().getCurrentProject();
+        const runs = proj?.researchRuns ?? [];
+        return runs.length > 0 ? runs[0] : null;
+      },
+
+      wrapLegacyRunIfNeeded: () => {
+        const { currentProjectId } = get();
+        if (!currentProjectId) return;
+        set((state) => ({
+          projects: state.projects.map((p) => {
+            if (p.id !== currentProjectId) return p;
+            if (p.researchRuns && p.researchRuns.length > 0) return p;
+            if (!p.researchReport) return p;
+            const legacyRun: import("@/types").ResearchRun = {
+              id: `legacy_${p.id}`,
+              projectId: p.id,
+              topic: p.name,
+              mode: "deep",
+              status: "done",
+              agents: [],
+              report: p.researchReport,
+              estimatedCostUsd: 0,
+              createdAt: (p.researchReport.completedAt ?? p.createdAt).toString(),
+              completedAt: p.researchReport.completedAt?.toString(),
+            };
+            return { ...p, researchRuns: [legacyRun] };
+          }),
+        }));
       },
 
       setBrief: (brief) => {
