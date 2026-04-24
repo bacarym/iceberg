@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generatePlan } from "@/lib/research/planner";
 import { writeRun } from "@/lib/research/run-store";
+import { maybeCleanup } from "@/lib/research/cleanup-scheduler";
 
 interface Body {
   projectId: string;
@@ -10,6 +11,7 @@ interface Body {
 }
 
 export async function POST(req: NextRequest) {
+  void maybeCleanup();
   try {
     const body = (await req.json()) as Body;
     if (!body.projectId || !body.topic) {

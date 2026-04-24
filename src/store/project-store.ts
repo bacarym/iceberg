@@ -3,7 +3,7 @@
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
 import { generateId } from "@/lib/utils";
-import type { Project, Phase, Message, Document, DocumentSection, DocumentContent, ResearchReport, ResearchProblem, SolutionState, ProductSpec } from "@/types";
+import type { Project, Phase, Message, Document, DocumentSection, DocumentContent, ResearchReport, ResearchProblem, SolutionState, ProductSpec, AgentDefinition } from "@/types";
 
 interface ProjectState {
   // Multi-project support
@@ -17,6 +17,9 @@ interface ProjectState {
   welcomeSent: boolean;
   topic: string;
   selectedProblem: ResearchProblem | null; // Problem selected for ideation
+
+  // Research v2 M3 — user-saved custom agents (persisted)
+  userAgentCatalog: AgentDefinition[];
 
   // Computed
   getCurrentProject: () => Project | null;
@@ -51,6 +54,11 @@ interface ProjectState {
   getResearchRuns: () => import("@/types").ResearchRun[];
   getLatestRun: () => import("@/types").ResearchRun | null;
   wrapLegacyRunIfNeeded: () => void;
+
+  // Research v2 M3 — user agent catalog
+  saveUserAgent: (agent: AgentDefinition) => void;
+  deleteUserAgent: (id: string) => void;
+  getUserAgentCatalog: () => AgentDefinition[];
 
   // Brief Actions (Solution finalization)
   setBrief: (brief: import("@/types").Brief) => void;
@@ -126,6 +134,7 @@ export const useProjectStore = create<ProjectState>()(
       welcomeSent: false,
       topic: "",
       selectedProblem: null,
+      userAgentCatalog: [],
 
       // Get current project
       getCurrentProject: () => {
@@ -613,6 +622,28 @@ export const useProjectStore = create<ProjectState>()(
         return runs.length > 0 ? runs[0] : null;
       },
 
+      saveUserAgent: (agent) => {
+        set((state) => {
+          const existing = state.userAgentCatalog ?? [];
+          const idx = existing.findIndex((a) => a.id === agent.id);
+          const next =
+            idx >= 0
+              ? existing.map((a, i) => (i === idx ? agent : a))
+              : [...existing, agent];
+          return { userAgentCatalog: next };
+        });
+      },
+
+      deleteUserAgent: (id) => {
+        set((state) => ({
+          userAgentCatalog: (state.userAgentCatalog ?? []).filter(
+            (a) => a.id !== id,
+          ),
+        }));
+      },
+
+      getUserAgentCatalog: () => get().userAgentCatalog ?? [],
+
       wrapLegacyRunIfNeeded: () => {
         const { currentProjectId } = get();
         if (!currentProjectId) return;
@@ -808,6 +839,7 @@ export const useProjectStore = create<ProjectState>()(
         currentProjectId: state.currentProjectId,
         isSidebarCollapsed: state.isSidebarCollapsed,
         isDocumentPanelCollapsed: state.isDocumentPanelCollapsed,
+        userAgentCatalog: state.userAgentCatalog,
       }),
     }
   )

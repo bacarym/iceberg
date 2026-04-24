@@ -43,7 +43,7 @@ function buildFallbackQuery(agent: PlannedAgent): string {
 // can still extract value from 1-2 items.
 const EMPTY_FALLBACK_THRESHOLD = 1;
 
-async function runOneAgent(
+export async function runSingleAgent(
   run: ResearchRun,
   agent: PlannedAgent,
   hooks: OrchestratorHooks,
@@ -149,16 +149,17 @@ async function runOneAgent(
   await writeRun(run);
 }
 
-export async function runPlan(
+/**
+ * Compute final run status (done / partial / failed) from its current agent
+ * statuses, resynthesize the report when at least one agent succeeded, and
+ * persist the updated run. Shared by `runPlan` (full-plan execution) and the
+ * single-agent rerun/add-agent paths so both flows converge on the same
+ * finalization behavior.
+ */
+export async function finalizeRunState(
   run: ResearchRun,
   hooks: OrchestratorHooks,
 ): Promise<void> {
-  run.status = "running";
-  run.startedAt = now();
-  await writeRun(run);
-
-  await Promise.all(run.agents.map((a) => runOneAgent(run, a, hooks)));
-
   const successCount = run.agents.filter((a) => a.status === "done").length;
   run.actualCostUsd = run.agents.reduce(
     (sum, a) => sum + (a.result?.costEstimateUsd ?? 0),
@@ -178,4 +179,17 @@ export async function runPlan(
 
   run.completedAt = now();
   await writeRun(run);
+}
+
+export async function runPlan(
+  run: ResearchRun,
+  hooks: OrchestratorHooks,
+): Promise<void> {
+  run.status = "running";
+  run.startedAt = now();
+  await writeRun(run);
+
+  await Promise.all(run.agents.map((a) => runSingleAgent(run, a, hooks)));
+
+  await finalizeRunState(run, hooks);
 }

@@ -311,6 +311,8 @@ export interface ResearchRun {
   mode: "quick" | "deep";
   status: "draft" | "running" | "done" | "failed" | "partial" | "cancelled";
   agents: PlannedAgent[];
+  // v2 M3: previous results kept when a user re-runs an agent with mode "keep-previous".
+  archivedAgents?: PlannedAgent[];
   report?: ResearchReport;
   estimatedCostUsd: number;
   actualCostUsd?: number;

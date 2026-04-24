@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { useProjectStore } from "./project-store";
-import type { Brief } from "@/types";
+import type { AgentDefinition, Brief } from "@/types";
 
 function resetStore() {
   useProjectStore.setState({
@@ -12,6 +12,7 @@ function resetStore() {
     welcomeSent: false,
     topic: "",
     selectedProblem: null,
+    userAgentCatalog: [],
   });
 }
 
@@ -264,5 +265,59 @@ describe("project-store — updateDocumentByTitle (regression)", () => {
     const proj = useProjectStore.getState().getCurrentProject();
     const section = proj?.document.sections.find((s) => s.title === "Totally New Section");
     expect(section?.phase).toBe("solution");
+  });
+});
+
+function makeAgentDef(id: string, overrides: Partial<AgentDefinition> = {}): AgentDefinition {
+  return {
+    id,
+    name: `Agent ${id}`,
+    emoji: "🧪",
+    sourceId: "tavily",
+    description: "test agent",
+    category: "discussions",
+    queryTemplate: "{topic}",
+    sourceParams: { maxItems: 10 },
+    intensityWeight: 0.5,
+    minResultsToBeUseful: 1,
+    ...overrides,
+  };
+}
+
+describe("project-store — userAgentCatalog actions", () => {
+  beforeEach(() => {
+    resetStore();
+  });
+
+  it("getUserAgentCatalog defaults to an empty array", () => {
+    expect(useProjectStore.getState().getUserAgentCatalog()).toEqual([]);
+  });
+
+  it("saveUserAgent inserts a new agent", () => {
+    const agent = makeAgentDef("custom-one");
+    useProjectStore.getState().saveUserAgent(agent);
+    expect(useProjectStore.getState().getUserAgentCatalog()).toEqual([agent]);
+  });
+
+  it("saveUserAgent upserts (replaces) an existing agent by id", () => {
+    const v1 = makeAgentDef("custom-one", { name: "V1" });
+    const v2 = makeAgentDef("custom-one", { name: "V2" });
+    const other = makeAgentDef("custom-two");
+    useProjectStore.getState().saveUserAgent(v1);
+    useProjectStore.getState().saveUserAgent(other);
+    useProjectStore.getState().saveUserAgent(v2);
+    const cat = useProjectStore.getState().getUserAgentCatalog();
+    expect(cat).toHaveLength(2);
+    expect(cat.find((a) => a.id === "custom-one")?.name).toBe("V2");
+    expect(cat.find((a) => a.id === "custom-two")?.name).toBe("Agent custom-two");
+  });
+
+  it("deleteUserAgent removes by id and is a no-op for unknown ids", () => {
+    useProjectStore.getState().saveUserAgent(makeAgentDef("a"));
+    useProjectStore.getState().saveUserAgent(makeAgentDef("b"));
+    useProjectStore.getState().deleteUserAgent("a");
+    useProjectStore.getState().deleteUserAgent("nonexistent");
+    const cat = useProjectStore.getState().getUserAgentCatalog();
+    expect(cat.map((a) => a.id)).toEqual(["b"]);
   });
 });
