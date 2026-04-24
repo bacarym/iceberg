@@ -133,6 +133,7 @@ Deferred from QA review (see `docs/superpowers/plans/2026-04-24-solution-qa-revi
 ```bash
 # Dev
 npm run dev              # http://localhost:3000
+npm run dev:fresh        # wipes .next first — use after deleting routes or on stale-cache errors
 
 # Quality gates
 npm test                 # 181 tests, ~2.5s
@@ -151,6 +152,20 @@ npm run build            # prod build, ~7.6s
 ```
 
 The `.runs/` directory is created on demand by the research orchestrator and is gitignored.
+
+### ⚠️ Server restart gotchas
+
+Next.js Turbopack + our setup has a few sharp edges. Restart (and sometimes wipe `.next`) when:
+
+- **You changed `.env.local`** — Next only reads env at startup; changes to `GEMINI_API_KEY`, `TAVILY_API_KEY`, `APIFY_API_KEY` or any actor-ID override need a dev-server restart to take effect. Running routes keep using the old values otherwise.
+- **You deleted or renamed an API route** — stale type artifacts in `.next/dev/types/validator.ts` still reference the deleted path and break `npm run build`. We hit this exactly when v1 research routes were deleted. Fix: `rm -rf .next && npm run build` (or `npm run dev:fresh` for dev).
+- **You changed `next.config.ts`, `tailwind.config.ts`, `postcss.config.mjs`, `tsconfig.json`, or `vitest.config.ts`** — restart required (HMR doesn't reload these).
+- **You added a new route file** under `src/app/api/` — usually HMR picks it up, but a restart is safer on first add.
+- **`.runs/` accumulates stale runs** — cleanup cron is a Research v2 M3 TODO; for now, `rm -rf .runs` manually if FS hygiene matters. No restart needed after.
+- **`localStorage` schema changed** (e.g., a new field on `Project`) — the app is defensive (optional fields everywhere), but if a legacy project is crashing the UI, tell the user to clear site data in devtools OR open a fresh project. No code-level migration is written.
+- **Build error mentions a missing module in `.next/dev/`** — always the stale-artifacts issue. `rm -rf .next && npm run build`.
+
+**Rule of thumb:** if in doubt after any structural change (route deletion, env change, config edit), just `rm -rf .next && npm run dev:fresh`. It's cheap (~2s cold start + 1.6s first compile) and rules out cache issues.
 
 ---
 
