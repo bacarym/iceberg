@@ -81,7 +81,7 @@ describe("POST /api/solution/scoping", () => {
   });
 
   it("returns 500 when both attempts fail", async () => {
-    fetchMock.mockResolvedValue(geminiResp("garbage"));
+    fetchMock.mockImplementation(() => geminiResp("garbage"));
     const res = await POST(
       req({ projectId: "p1", projectName: "T", productSpec: mockSpec, mvpFeatures: [] }),
     );

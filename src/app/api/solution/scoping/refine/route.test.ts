@@ -115,11 +115,12 @@ describe("POST /api/solution/scoping/refine", () => {
   });
 
   it("returns 500 when both attempts fail to produce valid JSON", async () => {
-    fetchMock.mockResolvedValue(
-      new Response(
-        JSON.stringify({ candidates: [{ content: { parts: [{ text: "still garbage" }] } }] }),
-        { status: 200 },
-      ),
+    fetchMock.mockImplementation(
+      () =>
+        new Response(
+          JSON.stringify({ candidates: [{ content: { parts: [{ text: "still garbage" }] } }] }),
+          { status: 200 },
+        ),
     );
     const res = await POST(
       req({ action: "regenerate-ac", projectId: "p1", story: mockStory, context: { productSpec: mockSpec } }),

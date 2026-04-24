@@ -87,11 +87,12 @@ describe("POST /api/solution/brief", () => {
   });
 
   it("returns 500 after retry also fails", async () => {
-    fetchMock.mockResolvedValue(
-      new Response(
-        JSON.stringify({ candidates: [{ content: { parts: [{ text: "still not json" }] } }] }),
-        { status: 200 },
-      ),
+    fetchMock.mockImplementation(
+      () =>
+        new Response(
+          JSON.stringify({ candidates: [{ content: { parts: [{ text: "still not json" }] } }] }),
+          { status: 200 },
+        ),
     );
 
     const res = await POST(
