@@ -107,6 +107,9 @@ export interface ResearchProblem {
   evidence: string;
   quote?: string;
   solutions?: string[]; // Actionable suggestions
+  // v2: provenance — which agents / URLs support this problem
+  citedAgentIds?: string[];
+  citedUrls?: string[];
 }
 
 export interface ResearchReport {
@@ -140,7 +143,8 @@ export interface Project {
   phases: Record<Phase, PhaseStatus>;
   document: Document;
   messages: Message[];
-  researchReport?: ResearchReport; // Persisted research report
+  researchReport?: ResearchReport; // DEPRECATED v2 — derived from researchRuns[latest].report
+  researchRuns?: ResearchRun[]; // v2: multiple research runs per project
   solutionState?: SolutionState; // Persisted solution design state
   productSpec?: ProductSpec; // Final product specification
   createdAt: Date;
@@ -208,5 +212,111 @@ export interface UIState {
   isSidebarCollapsed: boolean;
   isDocumentPanelOpen: boolean;
   activeResearchTask?: string;
+}
+
+// ============================================================
+// Research v2 types
+// Spec: docs/superpowers/specs/2026-04-24-research-v2-catalog-design.md
+// ============================================================
+
+export type SourceId =
+  | "apify-reddit"
+  | "apify-twitter"
+  | "apify-youtube"
+  | "apify-producthunt"
+  | "hn-algolia"
+  | "tavily";
+
+export type AgentCategory =
+  | "complaints"
+  | "reviews"
+  | "discussions"
+  | "comparisons";
+
+export type AgentRunStatus =
+  | "pending"
+  | "running"
+  | "done"
+  | "error"
+  | "skipped";
+
+export interface AgentDefinition {
+  id: string;
+  name: string;
+  emoji: string;
+  sourceId: SourceId;
+  description: string;
+  category: AgentCategory;
+  queryTemplate: string;
+  sourceParams: Record<string, unknown>;
+  intensityWeight: number;
+  minResultsToBeUseful: number;
+}
+
+export interface SourceItem {
+  title: string;
+  url: string;
+  content: string;
+  author?: string;
+  score?: number;
+  timestamp?: string;
+  domain: string;
+  sourceId: SourceId;
+  meta?: Record<string, unknown>;
+}
+
+export interface AgentRunResult {
+  itemsCount: number;
+  durationMs: number;
+  costEstimateUsd: number;
+  items: SourceItem[];
+  analysis?: {
+    keyProblems: string[];
+    userQuotes: Array<{
+      text: string;
+      url: string;
+      author?: string;
+      score?: number;
+    }>;
+    patterns: string[];
+    intensity: number;
+    summary: string;
+  };
+  warnings?: string[];
+  error?: string;
+  fallbackUsed?: SourceId;
+}
+
+export interface PlannedAgent {
+  id: string;
+  agentDefId: string;
+  name: string;
+  emoji: string;
+  sourceId: SourceId;
+  query: string;
+  focus: string;
+  sourceParamsOverride?: Record<string, unknown>;
+  status: AgentRunStatus;
+  result?: AgentRunResult;
+  addedAt: string;
+}
+
+export interface ResearchRun {
+  id: string;
+  projectId: string;
+  topic: string;
+  context?: string;
+  mode: "quick" | "deep";
+  status: "draft" | "running" | "done" | "failed" | "partial" | "cancelled";
+  agents: PlannedAgent[];
+  report?: ResearchReport;
+  estimatedCostUsd: number;
+  actualCostUsd?: number;
+  estimatedDurationSec?: number;
+  createdAt: string;
+  startedAt?: string;
+  completedAt?: string;
+  cancelledAt?: string;
+  error?: string;
 }
 
