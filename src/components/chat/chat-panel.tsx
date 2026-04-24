@@ -450,6 +450,37 @@ export function ChatPanel({
                   </button>
                 </div>
               )}
+              {isGenerating === "brief" && !brief && (
+                <div className="bg-surface border border-line rounded-2xl p-6 animate-pulse">
+                  <div className="flex items-center gap-2 mb-4">
+                    <div className="w-5 h-5 rounded-full bg-bg-secondary" />
+                    <div className="h-4 w-48 rounded bg-bg-secondary" />
+                  </div>
+                  <div className="space-y-2">
+                    <div className="h-3 w-3/4 rounded bg-bg-secondary" />
+                    <div className="h-3 w-full rounded bg-bg-secondary" />
+                    <div className="h-3 w-5/6 rounded bg-bg-secondary" />
+                  </div>
+                  <p className="text-xs text-fg-muted mt-4">
+                    Generating your build brief… this takes about 15 seconds.
+                  </p>
+                </div>
+              )}
+              {isGenerating === "backlog" && !backlog && (
+                <div className="bg-surface border border-line rounded-2xl p-6 animate-pulse">
+                  <div className="flex items-center gap-2 mb-4">
+                    <div className="w-5 h-5 rounded-full bg-bg-secondary" />
+                    <div className="h-4 w-48 rounded bg-bg-secondary" />
+                  </div>
+                  <div className="space-y-2">
+                    <div className="h-3 w-3/4 rounded bg-bg-secondary" />
+                    <div className="h-3 w-full rounded bg-bg-secondary" />
+                  </div>
+                  <p className="text-xs text-fg-muted mt-4">
+                    Drafting user stories from your MVP features…
+                  </p>
+                </div>
+              )}
               {brief && (
                 <BriefPreview
                   brief={brief}

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { backlogToMarkdown } from "./export";
-import type { Backlog } from "@/types";
+import { backlogToMarkdown, generateBriefPDFHTML } from "./export";
+import type { Backlog, Brief } from "@/types";
 
 const backlog: Backlog = {
   id: "bk1",
@@ -51,5 +51,101 @@ describe("backlogToMarkdown", () => {
   it("omits a priority section with 0 stories", () => {
     const md = backlogToMarkdown(backlog, "Project X");
     expect(md).not.toContain("## P2");
+  });
+});
+
+const mockBrief: Brief = {
+  id: "brief_1",
+  projectId: "proj_1",
+  generatedAt: "2026-04-24T10:00:00.000Z",
+  executiveSummary: "A lean summary.",
+  personas: [
+    { name: "Nina", description: "Newbie", quote: "help", painPoints: ["confused"], goals: ["safe"] },
+  ],
+  problemEvidence: {
+    problem: "Setup confusion",
+    intensity: 8,
+    mentions: 42,
+    quote: "I don't know where to start",
+    sources: 7,
+  },
+  solutionOverview: "A guided widget.",
+  mvpFeatures: [
+    { id: "f1", title: "Brand picker", priority: "P0", description: "Pick a brand" },
+    { id: "f2", title: "Tracking", priority: "P1", description: "Track setup" },
+  ],
+  userFlows: [{ name: "Setup", steps: ["one", "two"] }],
+  techStack: {
+    frontend: "Next.js",
+    backend: "Next.js",
+    database: "Postgres",
+    hosting: "Vercel",
+    thirdPartyApis: ["Stripe"],
+    reasoning: "Lean",
+  },
+  markdown: "# Ledger — Build Brief\n...",
+};
+
+describe("generateBriefPDFHTML", () => {
+  it("produces a standalone HTML document", () => {
+    const html = generateBriefPDFHTML(mockBrief, "Ledger Helper");
+    expect(html).toContain("<!DOCTYPE html>");
+    expect(html).toContain("<html>");
+    expect(html).toContain("</html>");
+  });
+
+  it("includes all 7 sections as <h2> headings", () => {
+    const html = generateBriefPDFHTML(mockBrief, "Ledger Helper");
+    expect(html).toContain("Executive Summary");
+    expect(html).toContain("Personas");
+    expect(html).toContain("Problem Evidence");
+    expect(html).toContain("Solution Overview");
+    expect(html).toContain("MVP Features");
+    expect(html).toContain("User Flows");
+    expect(html).toContain("Tech Stack");
+  });
+
+  it("includes project name in the <title> and <h1>", () => {
+    const html = generateBriefPDFHTML(mockBrief, "Ledger Helper");
+    expect(html).toContain("<title>Ledger Helper — Build Brief</title>");
+    expect(html).toMatch(/<h1[^>]*>Ledger Helper/);
+  });
+
+  it("groups MVP features by priority", () => {
+    const html = generateBriefPDFHTML(mockBrief, "P");
+    const p0Idx = html.indexOf("P0");
+    const p1Idx = html.indexOf("P1");
+    expect(p0Idx).toBeGreaterThan(-1);
+    expect(p1Idx).toBeGreaterThan(p0Idx);
+  });
+
+  it.each<[string, (b: Brief, v: string) => Brief]>([
+    ["persona.name", (b, v) => ({ ...b, personas: [{ ...b.personas[0], name: v }] })],
+    ["persona.description", (b, v) => ({ ...b, personas: [{ ...b.personas[0], description: v }] })],
+    ["persona.quote", (b, v) => ({ ...b, personas: [{ ...b.personas[0], quote: v }] })],
+    ["persona.painPoints[0]", (b, v) => ({ ...b, personas: [{ ...b.personas[0], painPoints: [v] }] })],
+    ["persona.goals[0]", (b, v) => ({ ...b, personas: [{ ...b.personas[0], goals: [v] }] })],
+    ["executiveSummary", (b, v) => ({ ...b, executiveSummary: v })],
+    ["solutionOverview", (b, v) => ({ ...b, solutionOverview: v })],
+    ["problemEvidence.problem", (b, v) => ({ ...b, problemEvidence: { ...b.problemEvidence, problem: v } })],
+    ["problemEvidence.quote", (b, v) => ({ ...b, problemEvidence: { ...b.problemEvidence, quote: v } })],
+    ["mvpFeatures[0].title", (b, v) => ({ ...b, mvpFeatures: [{ ...b.mvpFeatures[0], title: v }] })],
+    ["mvpFeatures[0].description", (b, v) => ({ ...b, mvpFeatures: [{ ...b.mvpFeatures[0], description: v }] })],
+    ["userFlows[0].name", (b, v) => ({ ...b, userFlows: [{ ...b.userFlows[0], name: v }] })],
+    ["userFlows[0].steps[0]", (b, v) => ({ ...b, userFlows: [{ ...b.userFlows[0], steps: [v] }] })],
+    ["techStack.frontend", (b, v) => ({ ...b, techStack: { ...b.techStack, frontend: v } })],
+    ["techStack.backend", (b, v) => ({ ...b, techStack: { ...b.techStack, backend: v } })],
+    ["techStack.database", (b, v) => ({ ...b, techStack: { ...b.techStack, database: v } })],
+    ["techStack.hosting", (b, v) => ({ ...b, techStack: { ...b.techStack, hosting: v } })],
+    ["techStack.thirdPartyApis[0]", (b, v) => ({ ...b, techStack: { ...b.techStack, thirdPartyApis: [v] } })],
+    ["techStack.reasoning", (b, v) => ({ ...b, techStack: { ...b.techStack, reasoning: v } })],
+    ["projectName", (b) => b],
+  ])("escapes HTML in field %s (XSS defense)", (field, mutate) => {
+    const payload = "<script>alert('xss')</script>";
+    const modified = mutate(mockBrief, payload);
+    const name = field === "projectName" ? payload : "Ledger Helper";
+    const html = generateBriefPDFHTML(modified, name);
+    expect(html).not.toMatch(/<script[^>]*>alert/i);
+    expect(html).toContain("&lt;script&gt;");
   });
 });

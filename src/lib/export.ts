@@ -1,4 +1,4 @@
-import type { Document, Phase, DocumentSection, DocumentContent, TableData, Backlog } from "@/types";
+import type { Document, Phase, DocumentSection, DocumentContent, TableData, Backlog, Brief } from "@/types";
 import { formatDate } from "./utils";
 
 /**
@@ -438,4 +438,173 @@ export function exportBacklogAsMarkdown(backlog: Backlog, projectName: string) {
   const md = backlogToMarkdown(backlog, projectName);
   const filename = `${projectName.replace(/\s+/g, "-").toLowerCase()}-backlog.md`;
   downloadFile(md, filename, "text/markdown");
+}
+
+function escapeBriefHTML(str: string): string {
+  return str
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
+export function generateBriefPDFHTML(brief: Brief, projectName: string): string {
+  const esc = escapeBriefHTML;
+  const name = esc(projectName);
+  const gen = new Date(brief.generatedAt).toLocaleString();
+
+  const personasHTML = brief.personas
+    .map(
+      (p) => `
+    <div class="persona">
+      <h3>${esc(p.name)}</h3>
+      <p>${esc(p.description)}</p>
+      ${p.quote ? `<blockquote>"${esc(p.quote)}"</blockquote>` : ""}
+      ${p.painPoints.length > 0 ? `<p><strong>Pain points:</strong></p><ul>${p.painPoints.map((pp) => `<li>${esc(pp)}</li>`).join("")}</ul>` : ""}
+      ${p.goals.length > 0 ? `<p><strong>Goals:</strong></p><ul>${p.goals.map((g) => `<li>${esc(g)}</li>`).join("")}</ul>` : ""}
+    </div>`,
+    )
+    .join("");
+
+  const byPriority: Record<"P0" | "P1" | "P2", typeof brief.mvpFeatures> = { P0: [], P1: [], P2: [] };
+  for (const f of brief.mvpFeatures) byPriority[f.priority].push(f);
+  const priorityLabels = {
+    P0: "P0 — Critical",
+    P1: "P1 — Important",
+    P2: "P2 — Nice to have",
+  };
+  const mvpHTML = (["P0", "P1", "P2"] as const)
+    .filter((k) => byPriority[k].length > 0)
+    .map(
+      (k) => `
+    <div class="priority-group">
+      <h3>${priorityLabels[k]}</h3>
+      <ul>
+        ${byPriority[k].map((f) => `<li><strong>${esc(f.title)}</strong>: ${esc(f.description)}</li>`).join("")}
+      </ul>
+    </div>`,
+    )
+    .join("");
+
+  const flowsHTML = brief.userFlows
+    .map(
+      (flow) => `
+    <div class="flow">
+      <h3>${esc(flow.name)}</h3>
+      <ol>
+        ${flow.steps.map((s) => `<li>${esc(s)}</li>`).join("")}
+      </ol>
+    </div>`,
+    )
+    .join("");
+
+  const stack = brief.techStack;
+  const apis = stack.thirdPartyApis.length > 0
+    ? `<li><strong>Third-party APIs:</strong> ${stack.thirdPartyApis.map(esc).join(", ")}</li>`
+    : "";
+
+  return `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>${name} — Build Brief</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-size: 14px; line-height: 1.6; color: #1a1a1a;
+    padding: 40px; max-width: 800px; margin: 0 auto;
+  }
+  .header { border-bottom: 2px solid #e5e5e5; padding-bottom: 24px; margin-bottom: 32px; }
+  .header h1 { font-size: 28px; font-weight: 700; color: #111; margin-bottom: 8px; }
+  .header .subtitle { font-size: 14px; color: #666; }
+  .header .date { font-size: 12px; color: #999; margin-top: 4px; }
+  h2 {
+    font-size: 18px; font-weight: 600; color: #333;
+    margin: 24px 0 12px; padding-bottom: 8px;
+    border-bottom: 1px solid #eee;
+  }
+  h3 { font-size: 14px; font-weight: 600; color: #444; margin: 12px 0 6px; }
+  p { color: #555; margin-bottom: 8px; }
+  ul, ol { margin: 6px 0 10px 20px; }
+  li { color: #555; margin-bottom: 4px; }
+  blockquote {
+    border-left: 3px solid #10b981;
+    padding: 6px 12px; margin: 6px 0;
+    font-style: italic; color: #555;
+    background: #f7fefc;
+  }
+  .persona, .flow, .priority-group { margin-bottom: 14px; }
+  .footer {
+    margin-top: 40px; padding-top: 20px;
+    border-top: 1px solid #eee;
+    font-size: 11px; color: #999; text-align: center;
+  }
+  @media print {
+    body { padding: 20px; }
+    h2 { page-break-after: avoid; }
+    .persona, .flow, .priority-group { page-break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+  <div class="header">
+    <h1>${name}</h1>
+    <div class="subtitle">Build Brief</div>
+    <div class="date">Generated on ${esc(gen)}</div>
+  </div>
+
+  <h2>Executive Summary</h2>
+  <p>${esc(brief.executiveSummary)}</p>
+
+  <h2>Personas</h2>
+  ${personasHTML || "<p><em>No personas identified.</em></p>"}
+
+  <h2>Problem Evidence</h2>
+  <p><strong>Problem:</strong> ${esc(brief.problemEvidence.problem)}</p>
+  <ul>
+    <li><strong>Intensity:</strong> ${brief.problemEvidence.intensity}/10</li>
+    <li><strong>Mentions:</strong> ${brief.problemEvidence.mentions}</li>
+    <li><strong>Sources:</strong> ${brief.problemEvidence.sources}</li>
+  </ul>
+  ${brief.problemEvidence.quote ? `<blockquote>"${esc(brief.problemEvidence.quote)}"</blockquote>` : ""}
+
+  <h2>Solution Overview</h2>
+  <p>${esc(brief.solutionOverview).replace(/\n/g, "<br/>")}</p>
+
+  <h2>MVP Features</h2>
+  ${mvpHTML || "<p><em>No features.</em></p>"}
+
+  <h2>User Flows</h2>
+  ${flowsHTML || "<p><em>No flows.</em></p>"}
+
+  <h2>Tech Stack</h2>
+  <ul>
+    <li><strong>Frontend:</strong> ${esc(stack.frontend)}</li>
+    <li><strong>Backend:</strong> ${esc(stack.backend)}</li>
+    <li><strong>Database:</strong> ${esc(stack.database)}</li>
+    <li><strong>Hosting:</strong> ${esc(stack.hosting)}</li>
+    ${apis}
+  </ul>
+  <p><strong>Rationale:</strong> ${esc(stack.reasoning)}</p>
+
+  <div class="footer">Generated by Iceberg — Problem Discovery Platform</div>
+</body>
+</html>`;
+}
+
+export function exportBriefAsPDF(brief: Brief, projectName: string) {
+  const html = generateBriefPDFHTML(brief, projectName);
+  const win = window.open("", "_blank");
+  if (!win) {
+    alert("Pop-up blocked — please allow pop-ups to export the brief as PDF.");
+    return;
+  }
+  win.document.write(html);
+  win.document.close();
+  win.onload = () => {
+    setTimeout(() => win.print(), 300);
+  };
 }

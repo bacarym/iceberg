@@ -4,7 +4,7 @@ import { useState } from "react";
 import { motion } from "framer-motion";
 import { Icons } from "@/components/ui/icons";
 import { cn } from "@/lib/utils";
-import { copyToClipboard, downloadFile } from "@/lib/export";
+import { copyToClipboard, downloadFile, exportBriefAsPDF } from "@/lib/export";
 import type { Brief } from "@/types";
 
 interface BriefPreviewProps {
@@ -231,6 +231,13 @@ export function BriefPreview({
         >
           <Icons.arrowRight className="w-3 h-3 -rotate-90" />
           Download .md
+        </button>
+        <button
+          onClick={() => exportBriefAsPDF(brief, projectName)}
+          className="px-3 py-1.5 rounded-lg text-xs font-medium bg-bg-secondary hover:bg-primary-muted text-fg-secondary transition-colors flex items-center gap-1"
+        >
+          <Icons.document className="w-3 h-3" />
+          Save as PDF
         </button>
       </div>
 
