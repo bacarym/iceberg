@@ -91,6 +91,130 @@ describe("project-store — brief actions", () => {
   });
 });
 
+import type { Backlog, BacklogStory } from "@/types";
+
+function makeStory(id: string, title: string, priority: BacklogStory["priority"] = "P0"): BacklogStory {
+  return {
+    id,
+    title,
+    priority,
+    acceptanceCriteria: [{ id: `ac_${id}`, given: "G", when: "W", then: "T" }],
+  };
+}
+
+function makeBacklog(stories: BacklogStory[]): Backlog {
+  return {
+    id: "bkl_1",
+    projectId: "proj_1",
+    generatedAt: new Date().toISOString(),
+    stories,
+  };
+}
+
+describe("project-store — backlog actions", () => {
+  beforeEach(() => {
+    resetStore();
+  });
+
+  it("setBacklog stores the backlog on the current project", () => {
+    const id = useProjectStore.getState().createProject("T");
+    useProjectStore.getState().setBacklog(makeBacklog([makeStory("s1", "A"), makeStory("s2", "B")]));
+    const proj = useProjectStore.getState().projects.find((p) => p.id === id);
+    expect(proj?.backlog?.stories).toHaveLength(2);
+  });
+
+  it("setBacklog is a no-op when no current project", () => {
+    useProjectStore.getState().setBacklog(makeBacklog([]));
+    expect(useProjectStore.getState().projects).toHaveLength(0);
+  });
+
+  it("updateStory applies the patch and leaves other stories untouched", () => {
+    useProjectStore.getState().createProject("T");
+    useProjectStore.getState().setBacklog(makeBacklog([makeStory("s1", "A"), makeStory("s2", "B")]));
+    useProjectStore.getState().updateStory("s2", { title: "B-updated", priority: "P1" });
+    const stories = useProjectStore.getState().getBacklog()?.stories;
+    expect(stories?.[0].title).toBe("A");
+    expect(stories?.[1].title).toBe("B-updated");
+    expect(stories?.[1].priority).toBe("P1");
+  });
+
+  it("updateStory with unknown id is a no-op", () => {
+    useProjectStore.getState().createProject("T");
+    useProjectStore.getState().setBacklog(makeBacklog([makeStory("s1", "A")]));
+    useProjectStore.getState().updateStory("nonexistent", { title: "X" });
+    expect(useProjectStore.getState().getBacklog()?.stories[0].title).toBe("A");
+  });
+
+  describe("splitStory (critical — off-by-one risk)", () => {
+    it("splits the FIRST story and preserves order", () => {
+      useProjectStore.getState().createProject("T");
+      useProjectStore.getState().setBacklog(
+        makeBacklog([makeStory("s1", "A"), makeStory("s2", "B"), makeStory("s3", "C")]),
+      );
+      useProjectStore.getState().splitStory("s1", [makeStory("s1a", "A1"), makeStory("s1b", "A2")]);
+      expect(useProjectStore.getState().getBacklog()?.stories.map((s) => s.title)).toEqual(["A1", "A2", "B", "C"]);
+    });
+
+    it("splits the LAST story correctly", () => {
+      useProjectStore.getState().createProject("T");
+      useProjectStore.getState().setBacklog(
+        makeBacklog([makeStory("s1", "A"), makeStory("s2", "B"), makeStory("s3", "C")]),
+      );
+      useProjectStore.getState().splitStory("s3", [makeStory("s3a", "C1"), makeStory("s3b", "C2")]);
+      expect(useProjectStore.getState().getBacklog()?.stories.map((s) => s.title)).toEqual(["A", "B", "C1", "C2"]);
+    });
+
+    it("splits a MIDDLE story preserving before + after", () => {
+      useProjectStore.getState().createProject("T");
+      useProjectStore.getState().setBacklog(
+        makeBacklog([makeStory("s1", "A"), makeStory("s2", "B"), makeStory("s3", "C")]),
+      );
+      useProjectStore.getState().splitStory("s2", [makeStory("s2a", "B1"), makeStory("s2b", "B2")]);
+      expect(useProjectStore.getState().getBacklog()?.stories.map((s) => s.title)).toEqual(["A", "B1", "B2", "C"]);
+    });
+
+    it("is a no-op for unknown story id", () => {
+      useProjectStore.getState().createProject("T");
+      useProjectStore.getState().setBacklog(makeBacklog([makeStory("s1", "A")]));
+      useProjectStore.getState().splitStory("nonexistent", [makeStory("x", "X")]);
+      expect(useProjectStore.getState().getBacklog()?.stories.map((s) => s.title)).toEqual(["A"]);
+    });
+
+    it("accepts 3+ new stories", () => {
+      useProjectStore.getState().createProject("T");
+      useProjectStore.getState().setBacklog(makeBacklog([makeStory("s1", "A")]));
+      useProjectStore.getState().splitStory("s1", [makeStory("a", "X"), makeStory("b", "Y"), makeStory("c", "Z")]);
+      expect(useProjectStore.getState().getBacklog()?.stories.map((s) => s.title)).toEqual(["X", "Y", "Z"]);
+    });
+  });
+
+  it("deleteStory removes exactly one story", () => {
+    useProjectStore.getState().createProject("T");
+    useProjectStore.getState().setBacklog(
+      makeBacklog([makeStory("s1", "A"), makeStory("s2", "B"), makeStory("s3", "C")]),
+    );
+    useProjectStore.getState().deleteStory("s2");
+    expect(useProjectStore.getState().getBacklog()?.stories.map((s) => s.title)).toEqual(["A", "C"]);
+  });
+
+  it("clearBacklog removes the key entirely (not sets to undefined)", () => {
+    const id = useProjectStore.getState().createProject("T");
+    useProjectStore.getState().setBacklog(makeBacklog([makeStory("s1", "A")]));
+    useProjectStore.getState().clearBacklog();
+    const proj = useProjectStore.getState().projects.find((p) => p.id === id);
+    expect("backlog" in (proj as object)).toBe(false);
+  });
+
+  it("clearBacklog does NOT affect brief or other fields", () => {
+    const id = useProjectStore.getState().createProject("T");
+    useProjectStore.getState().setBrief(mockBrief);
+    useProjectStore.getState().setBacklog(makeBacklog([makeStory("s1", "A")]));
+    useProjectStore.getState().clearBacklog();
+    const proj = useProjectStore.getState().projects.find((p) => p.id === id);
+    expect(proj?.brief).toBeDefined();
+  });
+});
+
 describe("project-store — updateDocumentByTitle (regression)", () => {
   beforeEach(() => {
     resetStore();

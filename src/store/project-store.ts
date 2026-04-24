@@ -50,6 +50,14 @@ interface ProjectState {
   getBrief: () => import("@/types").Brief | undefined;
   clearBrief: () => void;
 
+  // Backlog Actions (Solution finalization — Scoping)
+  setBacklog: (backlog: import("@/types").Backlog) => void;
+  getBacklog: () => import("@/types").Backlog | undefined;
+  updateStory: (storyId: string, patch: Partial<import("@/types").BacklogStory>) => void;
+  splitStory: (storyId: string, newStories: import("@/types").BacklogStory[]) => void;
+  deleteStory: (storyId: string) => void;
+  clearBacklog: () => void;
+
   // Solution Actions
   setSelectedProblem: (problem: ResearchProblem | null) => void;
   getSelectedProblem: () => ResearchProblem | null;
@@ -576,6 +584,93 @@ export const useProjectStore = create<ProjectState>()(
             if (p.id !== currentProjectId) return p;
             const { brief, ...rest } = p;
             void brief;
+            return { ...rest, updatedAt: new Date() };
+          }),
+        }));
+      },
+
+      setBacklog: (backlog) => {
+        const { currentProjectId } = get();
+        if (!currentProjectId) return;
+        set((state) => ({
+          projects: state.projects.map((p) =>
+            p.id === currentProjectId
+              ? { ...p, backlog, updatedAt: new Date() }
+              : p,
+          ),
+        }));
+      },
+
+      getBacklog: () => get().getCurrentProject()?.backlog,
+
+      updateStory: (storyId, patch) => {
+        const { currentProjectId } = get();
+        if (!currentProjectId) return;
+        set((state) => ({
+          projects: state.projects.map((p) => {
+            if (p.id !== currentProjectId || !p.backlog) return p;
+            return {
+              ...p,
+              backlog: {
+                ...p.backlog,
+                stories: p.backlog.stories.map((s) =>
+                  s.id === storyId ? { ...s, ...patch } : s,
+                ),
+              },
+              updatedAt: new Date(),
+            };
+          }),
+        }));
+      },
+
+      splitStory: (storyId, newStories) => {
+        const { currentProjectId } = get();
+        if (!currentProjectId) return;
+        set((state) => ({
+          projects: state.projects.map((p) => {
+            if (p.id !== currentProjectId || !p.backlog) return p;
+            const idx = p.backlog.stories.findIndex((s) => s.id === storyId);
+            if (idx < 0) return p;
+            const before = p.backlog.stories.slice(0, idx);
+            const after = p.backlog.stories.slice(idx + 1);
+            return {
+              ...p,
+              backlog: {
+                ...p.backlog,
+                stories: [...before, ...newStories, ...after],
+              },
+              updatedAt: new Date(),
+            };
+          }),
+        }));
+      },
+
+      deleteStory: (storyId) => {
+        const { currentProjectId } = get();
+        if (!currentProjectId) return;
+        set((state) => ({
+          projects: state.projects.map((p) => {
+            if (p.id !== currentProjectId || !p.backlog) return p;
+            return {
+              ...p,
+              backlog: {
+                ...p.backlog,
+                stories: p.backlog.stories.filter((s) => s.id !== storyId),
+              },
+              updatedAt: new Date(),
+            };
+          }),
+        }));
+      },
+
+      clearBacklog: () => {
+        const { currentProjectId } = get();
+        if (!currentProjectId) return;
+        set((state) => ({
+          projects: state.projects.map((p) => {
+            if (p.id !== currentProjectId) return p;
+            const { backlog, ...rest } = p;
+            void backlog;
             return { ...rest, updatedAt: new Date() };
           }),
         }));

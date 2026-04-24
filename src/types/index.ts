@@ -148,6 +148,7 @@ export interface Project {
   solutionState?: SolutionState; // Persisted solution design state
   productSpec?: ProductSpec; // Final product specification
   brief?: Brief; // Solution Finalization — generated product brief
+  backlog?: Backlog; // Solution Finalization — user story backlog
   createdAt: Date;
   updatedAt: Date;
 }
@@ -374,5 +375,29 @@ export interface Brief {
   userFlows: UserFlow[];
   techStack: TechStackRecommendation;
   markdown: string;
+}
+
+export interface AcceptanceCriterion {
+  id: string;
+  given: string;
+  when: string;
+  then: string;
+}
+
+export interface BacklogStory {
+  id: string;
+  featureId?: string;
+  title: string;
+  description?: string;
+  acceptanceCriteria: AcceptanceCriterion[];
+  priority: "P0" | "P1" | "P2";
+  estimate?: "XS" | "S" | "M" | "L" | "XL";
+}
+
+export interface Backlog {
+  id: string;
+  projectId: string;
+  generatedAt: string;
+  stories: BacklogStory[];
 }
 
