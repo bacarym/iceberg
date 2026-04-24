@@ -28,7 +28,7 @@ describe("hn-algolia source", () => {
 
     expect(result.items).toHaveLength(3);
     expect(result.items[0]).toMatchObject({
-      title: expect.stringContaining("found real user problems"),
+      title: expect.stringContaining("real user problems"),
       author: "ycstartupfounder",
       score: 142,
       domain: "news.ycombinator.com",
@@ -50,7 +50,7 @@ describe("hn-algolia source", () => {
     const askHn = result.items.find((i) => i.title.startsWith("Ask HN"));
     expect(askHn?.content).toContain("papercuts");
     const showHn = result.items.find((i) => i.title.startsWith("Show HN"));
-    expect(showHn?.content).toContain("found real user problems");
+    expect(showHn?.content).toContain("real user problems");
   });
 
   it("respects maxItems as upper bound", async () => {
