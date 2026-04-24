@@ -5,13 +5,14 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Icons } from "@/components/ui/icons";
 import { ChatMessage, TypingIndicator } from "./chat-message";
 import { ChatInput } from "./chat-input";
-import { DeepResearch } from "./deep-research";
+import { ResearchPlanEditor } from "./research-plan-editor";
+import { ResearchRunning } from "./research-running";
 import { ResearchSummary } from "./research-summary";
 import { SolutionProgress } from "./solution-progress";
 import { SolutionFinale } from "./solution-finale";
 import { BriefPreview } from "./brief-preview";
 import { ScopingWizard } from "./scoping-wizard";
-import type { Backlog, Brief, Message, Phase, ResearchReport, ResearchProblem } from "@/types";
+import type { Backlog, Brief, Message, Phase, ResearchReport, ResearchProblem, ResearchRun } from "@/types";
 import { useProjectStore } from "@/store/project-store";
 
 interface ChatPanelProps {
@@ -48,6 +49,15 @@ export function ChatPanel({
   const scrollRef = useRef<HTMLDivElement>(null);
   const config = phaseConfig[currentPhase];
   const [showResearch, setShowResearch] = useState(false);
+
+  // Research v2 Plan Editor / Running state (replaces the legacy DeepResearch fork
+  // once the Plan Editor UI lands — see spec §7).
+  type PlanPhase = "idle" | "planning" | "editor" | "running" | "error";
+  const [planPhase, setPlanPhase] = useState<PlanPhase>("idle");
+  const [draftRun, setDraftRun] = useState<ResearchRun | null>(null);
+  const [runningRunId, setRunningRunId] = useState<string | null>(null);
+  const [initialRunningRun, setInitialRunningRun] = useState<ResearchRun | null>(null);
+  const [planError, setPlanError] = useState<string | null>(null);
   
   const {
     getCurrentProject,
@@ -227,76 +237,89 @@ export function ChatPanel({
     };
   };
 
-  // Handle deep research completion with report
-  const handleDeepResearchComplete = (data: {
-    report: string;
-    reportTitle?: string;
-    agents: any[];
-    stats: { totalSources: number; totalTimeMs: number; agentCount?: number };
-    topProblems?: ResearchProblem[];
-    insights?: string[];
-  }) => {
-    // Extract title from report if not provided
-    const titleMatch = data.report.match(/^#\s+(.+?)$/m);
-    const title = data.reportTitle || (titleMatch ? titleMatch[1] : "Research Report");
-
-    // Save report to store for persistence with enriched data
-    const reportToSave: ResearchReport = {
-      report: data.report,
-      title,
-      agents: data.agents.map(a => ({
-        name: a.name,
-        emoji: a.emoji,
-        sourcesCount: a.sourcesCount,
-        analysis: a.analysis ? {
-          intensity: a.analysis.intensity,
-          summary: a.analysis.summary,
-        } : undefined,
-      })),
-      insights: data.insights || [],
-      topProblems: data.topProblems || [],
-      stats: {
-        totalSources: data.stats.totalSources,
-        totalTimeMs: data.stats.totalTimeMs,
-        agentCount: data.stats.agentCount || data.agents.length,
-      },
-      completedAt: new Date(),
-    };
-    setResearchReport(reportToSave);
-
-    // Store full report in Document Panel
-    updateDocumentByTitle("Research Report", [{
-      id: Math.random().toString(36).slice(2),
-      type: "text",
-      value: data.report
-    }]);
-
-    // Extract sources from agents
-    const allSources = data.agents.flatMap(a => a.sources || []);
-    
-    // Update communities with sources
-    if (allSources.length > 0) {
-      const sourcesText = allSources
-        .slice(0, 10)
-        .map(s => `${s.domain}: ${s.title}`)
-        .join("\n");
-      updateDocumentByTitle("Communities", [{
-        id: Math.random().toString(36).slice(2),
-        type: "text",
-        value: sourcesText
-      }]);
+  // ─── Research v2 Plan Editor flow ────────────────────────────────────
+  const generatePlan = async (mode: "quick" | "deep" = "deep") => {
+    const p = getCurrentProject();
+    if (!p) return;
+    const { researchTopic: rt, fullContext: fc } = getQualificationData();
+    setPlanError(null);
+    setPlanPhase("planning");
+    try {
+      const res = await fetch("/api/research/plan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          projectId: p.id,
+          topic: rt || p.name,
+          context: fc,
+          mode,
+        }),
+      });
+      if (!res.ok) {
+        const err = (await res.json()) as { error?: string };
+        throw new Error(err.error || "Plan generation failed");
+      }
+      const data = (await res.json()) as { run: ResearchRun };
+      setDraftRun(data.run);
+      setPlanPhase("editor");
+    } catch (err) {
+      setPlanError((err as Error).message);
+      setPlanPhase("error");
     }
+  };
 
-    // Update validation level based on sources found
-    const strength = data.stats.totalSources >= 15 ? "strong" : 
-                     data.stats.totalSources >= 8 ? "medium" : "weak";
-    const emoji = strength === "strong" ? "🟢" : strength === "medium" ? "🟡" : "🔴";
-    
-    updateDocumentByTitle("Validation Level", [{
-      id: Math.random().toString(36).slice(2),
-      type: "text",
-      value: `${emoji} ${strength.charAt(0).toUpperCase() + strength.slice(1)} - ${data.stats.totalSources} sources analyzed`
-    }]);
+  const startRun = async (run: ResearchRun) => {
+    setPlanError(null);
+    try {
+      const res = await fetch("/api/research/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "start",
+          runId: run.id,
+          payload: { run },
+        }),
+      });
+      if (!res.ok) {
+        const err = (await res.json()) as { error?: string };
+        throw new Error(err.error || "Run start failed");
+      }
+      setRunningRunId(run.id);
+      setInitialRunningRun({ ...run, status: "running" });
+      setPlanPhase("running");
+    } catch (err) {
+      setPlanError((err as Error).message);
+      setPlanPhase("error");
+    }
+  };
+
+  const cancelRun = async () => {
+    if (!runningRunId) return;
+    try {
+      await fetch("/api/research/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "cancel", runId: runningRunId }),
+      });
+    } catch {
+      // swallow — polling will detect terminal state
+    }
+  };
+
+  const handleRunTerminal = (run: ResearchRun) => {
+    setRunningRunId(null);
+    setInitialRunningRun(null);
+    if (run.report) {
+      setResearchReport(run.report);
+      updateDocumentByTitle("Research Report", [
+        {
+          id: Math.random().toString(36).slice(2),
+          type: "text",
+          value: run.report.report,
+        },
+      ]);
+    }
+    setPlanPhase("idle");
   };
 
   // Handle clicking on a problem to start ideation
@@ -386,17 +409,75 @@ export function ChatPanel({
           </motion.div>
         )}
 
-        {/* Deep Research component for research phase - for launching research */}
+        {/* Research v2 Plan Editor flow — replaces legacy DeepResearch */}
         {currentPhase === "research" && showResearch && !researchCompleted && (
           <div className="p-6">
-            <div className="max-w-3xl mx-auto">
-              <DeepResearch
-                topic={researchTopic}
-                context={fullContext}
-                targetAudience={targetAudience}
-                savedReport={savedReport}
-                onResearchComplete={handleDeepResearchComplete}
-              />
+            <div className="max-w-3xl mx-auto space-y-4">
+              {planPhase === "idle" && (
+                <div className="bg-surface border border-line rounded-2xl p-6 flex flex-col items-center gap-4">
+                  <div className="text-center">
+                    <div className="font-semibold text-fg">Ready to validate this problem?</div>
+                    <p className="text-sm text-fg-muted mt-1">
+                      We'll propose a plan across Reddit, X, YouTube, Hacker News, Product Hunt and the web. You can edit every agent before running.
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => generatePlan("deep")}
+                    className="px-5 py-2.5 rounded-xl bg-fg text-bg font-semibold text-sm hover:bg-fg/90 flex items-center gap-2"
+                  >
+                    <Icons.search className="w-4 h-4" />
+                    Plan research
+                  </button>
+                </div>
+              )}
+
+              {planPhase === "planning" && (
+                <div className="bg-surface border border-line rounded-2xl p-6 flex items-center gap-3">
+                  <Icons.loading className="w-5 h-5 animate-spin text-primary" />
+                  <span className="text-fg-secondary">
+                    Generating a research plan from the catalog…
+                  </span>
+                </div>
+              )}
+
+              {planPhase === "editor" && draftRun && (
+                <ResearchPlanEditor
+                  run={draftRun}
+                  onRunChange={setDraftRun}
+                  onStart={startRun}
+                  onCancel={() => {
+                    setDraftRun(null);
+                    setPlanPhase("idle");
+                  }}
+                  onRegeneratePlan={async (mode) => {
+                    await generatePlan(mode);
+                  }}
+                />
+              )}
+
+              {planPhase === "running" && runningRunId && (
+                <ResearchRunning
+                  runId={runningRunId}
+                  initialRun={initialRunningRun ?? undefined}
+                  onComplete={handleRunTerminal}
+                  onFailed={handleRunTerminal}
+                  onCancel={cancelRun}
+                />
+              )}
+
+              {planPhase === "error" && (
+                <div className="bg-error-muted border border-error/30 rounded-2xl p-4 flex items-center justify-between">
+                  <div className="text-sm text-error">
+                    {planError || "Something went wrong"}
+                  </div>
+                  <button
+                    onClick={() => generatePlan("deep")}
+                    className="px-3 py-1.5 rounded-lg text-xs font-medium bg-error text-white hover:bg-error/90"
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         )}
