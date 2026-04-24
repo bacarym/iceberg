@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { buildScopingPrompt, parseBacklogJSON } from "@/lib/scoping-generator";
+import { callGemini } from "@/lib/gemini-client";
 import type { MvpFeature, ProductSpec, ResearchProblem } from "@/types";
-
-const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.0-flash";
 
 interface RequestBody {
   projectId: string;
@@ -10,30 +9,6 @@ interface RequestBody {
   productSpec: ProductSpec;
   mvpFeatures?: MvpFeature[];
   selectedProblem?: ResearchProblem;
-}
-
-async function callGemini(apiKey: string, prompt: string, strictHint: boolean): Promise<string> {
-  const finalPrompt = strictHint
-    ? `REPLY WITH ONLY VALID JSON AND NOTHING ELSE. NO PROSE. NO MARKDOWN FENCES.\n\n${prompt}`
-    : prompt;
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${apiKey}`;
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      contents: [{ role: "user", parts: [{ text: finalPrompt }] }],
-      generationConfig: {
-        temperature: 0.5,
-        maxOutputTokens: 4000,
-        responseMimeType: "application/json",
-      },
-    }),
-  });
-  if (!res.ok) throw new Error(`Gemini HTTP ${res.status}: ${await res.text()}`);
-  const data = (await res.json()) as {
-    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-  };
-  return data.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
 }
 
 function deriveMinimalFeatures(spec: ProductSpec): MvpFeature[] {
@@ -68,14 +43,25 @@ export async function POST(req: NextRequest | Request): Promise<Response> {
 
     let backlog = null as ReturnType<typeof parseBacklogJSON>;
     try {
-      const raw = await callGemini(apiKey, prompt, false);
+      const raw = await callGemini({
+        apiKey,
+        prompt,
+        temperature: 0.5,
+        maxOutputTokens: 4000,
+      });
       backlog = parseBacklogJSON(raw, body.projectId);
     } catch (err) {
       console.error("[/api/solution/scoping] first attempt failed:", err);
     }
     if (!backlog) {
       try {
-        const raw = await callGemini(apiKey, prompt, true);
+        const raw = await callGemini({
+          apiKey,
+          prompt,
+          strictHint: true,
+          temperature: 0.5,
+          maxOutputTokens: 4000,
+        });
         backlog = parseBacklogJSON(raw, body.projectId);
       } catch (err) {
         console.error("[/api/solution/scoping] retry failed:", err);
