@@ -44,7 +44,12 @@ interface ProjectState {
   // Research Actions
   setResearchReport: (report: ResearchReport) => void;
   getResearchReport: () => ResearchReport | undefined;
-  
+
+  // Brief Actions (Solution finalization)
+  setBrief: (brief: import("@/types").Brief) => void;
+  getBrief: () => import("@/types").Brief | undefined;
+  clearBrief: () => void;
+
   // Solution Actions
   setSelectedProblem: (problem: ResearchProblem | null) => void;
   getSelectedProblem: () => ResearchProblem | null;
@@ -454,10 +459,10 @@ export const useProjectStore = create<ProjectState>()(
           set(state => ({
             projects: state.projects.map(p => {
               if (p.id !== currentProjectId) return p;
-              
+
               const sections = p.document.sections.map((s) =>
-                s.id === section.id 
-                  ? { ...s, content: [...s.content, ...content] } 
+                s.id === section.id
+                  ? { ...s, content: [...s.content, ...content] }
                   : s
               );
 
@@ -468,7 +473,31 @@ export const useProjectStore = create<ProjectState>()(
               };
             }),
           }));
+          return;
         }
+
+        // Auto-create missing section under the current phase
+        const newSection: DocumentSection = {
+          id: generateId(),
+          phase: project.currentPhase,
+          title,
+          content: [...content],
+          order: project.document.sections.length + 1,
+        };
+        set(state => ({
+          projects: state.projects.map(p => {
+            if (p.id !== currentProjectId) return p;
+            return {
+              ...p,
+              document: {
+                ...p.document,
+                sections: [...p.document.sections, newSection],
+                updatedAt: new Date(),
+              },
+              updatedAt: new Date(),
+            };
+          }),
+        }));
       },
 
       addDocumentSection: (phase, title) => {
@@ -520,6 +549,36 @@ export const useProjectStore = create<ProjectState>()(
       getResearchReport: () => {
         const project = get().getCurrentProject();
         return project?.researchReport;
+      },
+
+      setBrief: (brief) => {
+        const { currentProjectId } = get();
+        if (!currentProjectId) return;
+        set((state) => ({
+          projects: state.projects.map((p) =>
+            p.id === currentProjectId
+              ? { ...p, brief, updatedAt: new Date() }
+              : p,
+          ),
+        }));
+      },
+
+      getBrief: () => {
+        const project = get().getCurrentProject();
+        return project?.brief;
+      },
+
+      clearBrief: () => {
+        const { currentProjectId } = get();
+        if (!currentProjectId) return;
+        set((state) => ({
+          projects: state.projects.map((p) => {
+            if (p.id !== currentProjectId) return p;
+            const { brief, ...rest } = p;
+            void brief;
+            return { ...rest, updatedAt: new Date() };
+          }),
+        }));
       },
 
       setSelectedProblem: (problem) => set({ selectedProblem: problem }),
