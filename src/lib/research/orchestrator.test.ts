@@ -79,7 +79,7 @@ describe("orchestrator.runPlan", () => {
     rmSync(tmp, { recursive: true, force: true });
   });
 
-  it("marks agent error and run partial on source failure, still synthesizes", async () => {
+  it("marks agent error and run partial on source failure with no tavily fallback items", async () => {
     registerSource({
       id: "apify-reddit",
       displayName: "mock",
@@ -121,6 +121,131 @@ describe("orchestrator.runPlan", () => {
     expect(persisted?.agents[0].status).toBe("error");
     expect(persisted?.agents[1].status).toBe("done");
     expect(persisted?.status).toBe("partial");
+    rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it("auto-falls back to Tavily when primary returns zero items", async () => {
+    const tavilyItems: SourceItem[] = [
+      {
+        title: "Reddit thread via Tavily",
+        url: "https://reddit.com/r/x/comments/abc",
+        content: "found via tavily",
+        domain: "reddit.com",
+        sourceId: "tavily",
+      },
+    ];
+    registerSource({
+      id: "apify-reddit",
+      displayName: "primary-empty",
+      estimateCost: () => 0.02,
+      fetch: async () => ({ items: [], costUsd: 0.02, durationMs: 10, warnings: ["empty"] }),
+    });
+    registerSource({
+      id: "tavily",
+      displayName: "tavily-fallback",
+      estimateCost: () => 0.005,
+      fetch: async () => ({ items: tavilyItems, costUsd: 0.005, durationMs: 10, warnings: [] }),
+    });
+
+    const analyze = vi.fn().mockResolvedValue({
+      keyProblems: ["fallback problem"],
+      userQuotes: [],
+      patterns: [],
+      intensity: 4,
+      summary: "ok",
+    });
+    const synth = vi.fn().mockResolvedValue({
+      report: "r",
+      title: "t",
+      agents: [],
+      insights: [],
+      topProblems: [],
+      stats: { totalSources: 1, totalTimeMs: 10, agentCount: 1 },
+      completedAt: new Date(),
+    });
+
+    await runPlan(makeRun(), { analyzeAgent: analyze, synthesize: synth });
+
+    const persisted = await readRun("run_test");
+    expect(persisted?.agents[0].status).toBe("done");
+    expect(persisted?.agents[0].result?.itemsCount).toBe(1);
+    expect(persisted?.agents[0].result?.fallbackUsed).toBe("tavily");
+    expect(persisted?.agents[0].result?.warnings?.some((w) => w.includes("Fell back"))).toBe(true);
+    rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it("auto-falls back to Tavily when primary throws an error", async () => {
+    const tavilyItems: SourceItem[] = [
+      { title: "rescue", url: "https://reddit.com/x", content: "x", domain: "reddit.com", sourceId: "tavily" },
+    ];
+    registerSource({
+      id: "apify-reddit",
+      displayName: "primary-boom",
+      estimateCost: () => 0.02,
+      fetch: async () => {
+        throw new Error("actor crashed");
+      },
+    });
+    registerSource({
+      id: "tavily",
+      displayName: "tavily-rescue",
+      estimateCost: () => 0.005,
+      fetch: async () => ({ items: tavilyItems, costUsd: 0.005, durationMs: 10, warnings: [] }),
+    });
+
+    const analyze = vi.fn().mockResolvedValue(undefined);
+    const synth = vi.fn().mockResolvedValue({
+      report: "r",
+      title: "t",
+      agents: [],
+      insights: [],
+      topProblems: [],
+      stats: { totalSources: 1, totalTimeMs: 10, agentCount: 1 },
+      completedAt: new Date(),
+    });
+
+    await runPlan(makeRun(), { analyzeAgent: analyze, synthesize: synth });
+
+    const persisted = await readRun("run_test");
+    expect(persisted?.agents[0].status).toBe("done");
+    expect(persisted?.agents[0].result?.fallbackUsed).toBe("tavily");
+    expect(persisted?.agents[0].result?.warnings?.some((w) => w.includes("Primary source"))).toBe(true);
+    rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it("does NOT fall back when the primary source itself is Tavily", async () => {
+    let tavilyCalls = 0;
+    registerSource({
+      id: "tavily",
+      displayName: "tavily-only",
+      estimateCost: () => 0.005,
+      fetch: async () => {
+        tavilyCalls++;
+        return { items: [], costUsd: 0.005, durationMs: 10, warnings: [] };
+      },
+    });
+
+    const base = makeRun();
+    const run: ResearchRun = {
+      ...base,
+      agents: [{ ...base.agents[0], sourceId: "tavily", agentDefId: "generic-web" }],
+    };
+
+    const analyze = vi.fn().mockResolvedValue(undefined);
+    const synth = vi.fn().mockResolvedValue({
+      report: "r",
+      title: "t",
+      agents: [],
+      insights: [],
+      topProblems: [],
+      stats: { totalSources: 0, totalTimeMs: 0, agentCount: 0 },
+      completedAt: new Date(),
+    });
+
+    await runPlan(run, { analyzeAgent: analyze, synthesize: synth });
+
+    // Tavily itself should be called exactly once — no fallback loop
+    expect(tavilyCalls).toBe(1);
     rmSync(tmp, { recursive: true, force: true });
   });
 });
