@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Web Product Sync - Bacary</title>
+    <style>
+        :root {
+            --bg: #000000;
+            --surface: #111111;
+            --text-main: #f5f5f7;
+            --text-muted: #a1a1a6;
+            --accent-green: #00d395;
+            --accent-orange: #f0b429;
+            --accent-blue: #2997ff;
+            --border: #333336;
+        }
+        
+        body, html {
+            margin: 0; padding: 0; width: 100%; height: 100%;
+            background-color: var(--bg); color: var(--text-main);
+            font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            overflow: hidden; -webkit-font-smoothing: antialiased;
+        }
+
+        .slide-container { position: relative; width: 100vw; height: 100vh; }
+
+        .slide {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            display: flex; flex-direction: column; justify-content: center;
+            padding: 3vw 5vw; box-sizing: border-box;
+            opacity: 0; visibility: hidden;
+            transition: opacity 0.5s ease, transform 0.5s ease;
+            transform: translateY(20px);
+        }
+
+        .slide.active { opacity: 1; visibility: visible; transform: translateY(0); }
+        .slide.center { align-items: center; text-align: center; }
+
+        h1 { font-size: 3.5rem; font-weight: 700; letter-spacing: -0.04em; margin-bottom: 0.2em; }
+        h2 { font-size: 1.8rem; font-weight: 600; letter-spacing: -0.02em; margin-bottom: 1.5rem; color: var(--text-main); display: flex; align-items: center; gap: 15px; }
+        
+        .badge {
+            display: inline-block; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.1em;
+            font-weight: 700; padding: 0.4em 1em; border-radius: 20px;
+        }
+        .badge-green { color: var(--accent-green); border: 1px solid var(--accent-green); background: rgba(0, 211, 149, 0.1); }
+        .badge-orange { color: var(--accent-orange); border: 1px solid var(--accent-orange); background: rgba(240, 180, 41, 0.1); }
+        .badge-blue { color: var(--accent-blue); border: 1px solid var(--accent-blue); background: rgba(41, 151, 255, 0.1); }
+        .badge-white { color: #fff; border: 1px solid #555; background: #222; }
+
+        .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px; width: 100%; }
+        .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; width: 100%; }
+        .fixed-height { height: 70vh; }
+
+        .card {
+            background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 1.5rem;
+            display: flex; flex-direction: column; gap: 10px; overflow-y: auto;
+        }
+        
+        .card.center-content { align-items: center; text-align: center; justify-content: flex-start; }
+        
+        .card::-webkit-scrollbar { width: 6px; }
+        .card::-webkit-scrollbar-track { background: transparent; }
+        .card::-webkit-scrollbar-thumb { background: #333; border-radius: 4px; }
+        
+        .card h3 { margin: 0; font-size: 1.1rem; color: #fff; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+        .card.no-border h3 { border-bottom: none; padding-bottom: 0; margin-bottom: 5px; font-size: 1.25rem;}
+        
+        .item { font-size: 0.95rem; line-height: 1.4; color: var(--text-muted); }
+        .item strong { display: block; margin-bottom: 2px; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; }
+        
+        .icon-large { font-size: 2.5rem; margin-bottom: 10px; }
+        
+        .tag-idea { color: var(--accent-blue); }
+        .tag-action { color: var(--text-main); margin-top: 5px; }
+        .tag-qw-title { color: var(--accent-green); font-size: 0.8rem !important; margin-bottom: 6px !important; margin-top: 8px; border-top: 1px dashed var(--border); padding-top: 8px;}
+        .tag-debate { color: var(--accent-orange); font-size: 0.8rem !important; margin-bottom: 6px !important; margin-top: 8px; border-top: 1px dashed var(--border); padding-top: 8px;}
+
+        ul.qw-list { margin: 0; padding-left: 18px; color: var(--text-muted); font-size: 0.85rem; }
+        ul.qw-list li { margin-bottom: 8px; line-height: 1.3; }
+        ul.qw-list li b { color: var(--text-main); font-weight: 600; }
+        
+        .progress { position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; z-index: 100; }
+        .dot { width: 6px; height: 6px; border-radius: 50%; background-color: #444; }
+        .dot.active { background-color: #fff; }
+        .nav-hint { position: absolute; bottom: 20px; right: 30px; color: #555; font-size: 0.75rem; }
+
+        .btn-export {
+            position: absolute; top: 20px; right: 30px; z-index: 200;
+            background: #fff; color: #000; border: none; padding: 8px 18px;
+            font-size: 0.8rem; font-weight: 600; border-radius: 8px; cursor: pointer;
+            letter-spacing: 0.03em; transition: opacity 0.2s;
+        }
+        .btn-export:hover { opacity: 0.8; }
+        .btn-export:disabled { opacity: 0.4; cursor: not-allowed; }
+    </style>
+</head>
+<body>
+
+    <div class="slide-container" id="deck">
+        
+        <div class="slide center active">
+            <h1>Web Strategy Alignment</h1>
+            <p style="font-size: 1.2rem; color: var(--text-muted);">Synthèse, Plan d'Action & Quick Wins (Q1 2026)</p>
+        </div>
+
+        <div class="slide">
+            <h2><span class="badge badge-white">Posture</span> Le Changement de Ton : Mode "Challenger"</h2>
+            <div class="grid-3" style="height: auto; margin-top: 20px;">
+                <div class="card center-content no-border" style="border-color: var(--accent-blue); background: rgba(41, 151, 255, 0.05);">
+                    <div class="icon-large">🎯</div>
+                    <h3 style="color: var(--accent-blue);">Cibler la Concurrence</h3>
+                    <div class="item">Nommer nos concurrents. Il faut exposer frontalement les risques des portefeuilles logiciels (Metamask, Rabby, Phantom).</div>
+                </div>
+                <div class="card center-content no-border" style="border-color: var(--accent-blue); background: rgba(41, 151, 255, 0.05);">
+                    <div class="icon-large">⚡</div>
+                    <h3 style="color: var(--accent-blue);">Agressivité & Clarté</h3>
+                    <div class="item">Fini la posture passive d'aspirationnel. Nous devons adopter des CTA forts et une clarté fonctionnelle absolue dans nos parcours.</div>
+                </div>
+                <div class="card center-content no-border" style="border-color: var(--accent-blue); background: rgba(41, 151, 255, 0.05);">
+                    <div class="icon-large">💎</div>
+                    <h3 style="color: var(--accent-blue);">Ledger Wallet Essentials</h3>
+                    <div class="item">Reprioriser massivement la mise en avant de nos services phares : Cash to Stable, Recover, et la CL Card.</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="slide">
+            <h2><span class="badge badge-white">Stratégie</span> Les 3 piliers de l'exécution Web</h2>
+            <div class="grid-3" style="height: auto; margin-top: 20px;">
+                <div class="card center-content no-border" style="padding: 2.5rem 1.5rem;">
+                    <div class="icon-large">🌐</div>
+                    <h3>L'Écosystème D'abord</h3>
+                    <div class="item">Vendre les services (Buy, Swap, Card) au-dessus de la ligne de flottaison. On ne vend plus qu'un simple matériel.</div>
+                </div>
+                <div class="card center-content no-border" style="padding: 2.5rem 1.5rem;">
+                    <div class="icon-large">🔗</div>
+                    <h3>Narration Unifiée</h3>
+                    <div class="item">Créer un pont évident entre l'achat du matériel et le téléchargement du Ledger Wallet pour la 1ère transaction.</div>
+                </div>
+                <div class="card center-content no-border" style="padding: 2.5rem 1.5rem;">
+                    <div class="icon-large">🛡️</div>
+                    <h3>Réassurance & Éducation</h3>
+                    <div class="item">Adresser les peurs liées à l'actualité et réduire l'aspect promotionnel via des parcours interactifs.</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="slide">
+            <h2><span class="badge badge-blue">Mindset</span> L'approche de la Team Web</h2>
+            <div class="grid-2" style="height: auto; margin-top: 20px;">
+                <div class="card">
+                    <h3 style="color: var(--accent-blue); font-size: 1.2rem;">⚡ Vélocité d'Exécution</h3>
+                    <div class="item">Mise en place d'une validation directe. Les wordings marketing doivent être approuvés rapidement par le Légal.</div>
+                </div>
+                <div class="card">
+                    <h3 style="color: var(--accent-blue); font-size: 1.2rem;">🎯 Segment-Centric UX</h3>
+                    <div class="item">Adapter le message selon le profil ("Beginner" vs "Degen") plutôt que d'imposer un catalogue technique uniforme.</div>
+                </div>
+                <div class="card">
+                    <h3 style="color: var(--accent-blue); font-size: 1.2rem;">📱 Expérience Écosystème</h3>
+                    <div class="item">Intégrer visuellement les services (Buy, Swap, CL Card) dès les fiches produits en gardant une interface premium.</div>
+                </div>
+                <div class="card">
+                    <h3 style="color: var(--accent-blue); font-size: 1.2rem;">🛡️ Protection du Tunnel</h3>
+                    <div class="item">Toute nouvelle fonctionnalité est A/B testée. Si une initiative génère de la friction au Checkout, elle est itérée.</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="slide">
+            <h2><span class="badge badge-green">1. DÉJÀ PRÉVU (1/2)</span> Intégration Roadmap & Fastlane</h2>
+            
+            <div class="grid-2 fixed-height">
+                <div class="card">
+                    <h3>A. Mise en avant de l'Écosystème</h3>
+                    <div class="item"><strong class="tag-idea">L'idée</strong>Arrêter de vendre uniquement le hardware et pousser les bénéfices (Buy, Swap, Card).</div>
+                    <div class="item"><strong class="tag-action">L'initiative</strong>Implémenter un composant "3-Block" dynamique présentant ces fonctionnalités clés directement sous les images produits.</div>
+                    <div class="item">
+                        <strong class="tag-qw-title">⚡ Idées de quick wins</strong>
+                        <ul class="qw-list">
+                            <li><b>Visuel "Lifestyle" Hero :</b> Remplacer le 3D du device par un smartphone sur Ledger Live posé à côté du Nano.</li>
+                            <li><b>Sous-titre "App Inclus" (PDP) :</b> Ajouter une mention textuelle sous le H1 : "Inclut l'application Ledger Wallet".</li>
+                            <li><b>What's in the box enrichi :</b> Ligne ajoutée "Accès gratuit à l'écosystème Ledger (App, Services)".</li>
+                            <li><b>Bandeau "Do more" Mobile :</b> Sticky bar mobile avec icônes Buy/Swap.</li>
+                            <li><b>"Empty Cart" Éducatif :</b> Au lieu d'un texte, afficher des icônes visuelles Buy, Swap, Card dans le panier vide.</li>
+                        </ul>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <h3>B. Visibilité de la CL Card</h3>
+                    <div class="item"><strong class="tag-idea">L'idée</strong>Augmenter agressivement la visibilité du programme carte au cœur de l'usage quotidien.</div>
+                    <div class="item"><strong class="tag-action">L'initiative</strong>Déployer des sections CL Card dédiées sur la Homepage et injecter un module de cross-sell dans le parcours post-achat.</div>
+                    <div class="item">
+                        <strong class="tag-qw-title">⚡ Idées de quick wins</strong>
+                        <ul class="qw-list">
+                            <li><b>Encart "Produits liés" :</b> Tuile visuelle "Découvrez la CL Card" dans le carrousel accessoire des fiches produits.</li>
+                            <li><b>Bannière "Hello Bar" Globale :</b> Barre temporaire en haut du site "Nouveau : Dépensez vos cryptos...".</li>
+                            <li><b>Image Galerie PDP :</b> Nouvelle slide montrant le Ledger à côté d'une CL Card physique.</li>
+                            <li><b>Bannière Promo Panier :</b> Encart "Payez en crypto avec la CL Card" juste avant le paiement.</li>
+                            <li><b>Cross-sell Post-Achat :</b> Bloc visuel pointant vers la page Carte sur l'écran MyOrder.</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="slide">
+            <h2><span class="badge badge-green">1. DÉJÀ PRÉVU (2/2)</span> Intégration Roadmap & Fastlane</h2>
+            
+            <div class="grid-2 fixed-height">
+                <div class="card">
+                    <h3>C. Preuve Sociale & Compétition</h3>
+                    <div class="item"><strong class="tag-idea">L'idée</strong>Rassurer les visiteurs et adopter une posture challenger.</div>
+                    <div class="item"><strong class="tag-action">L'initiative</strong>Tests Optimizely pour intégrer les métriques de confiance et configuration CMS pour tagger les produits.</div>
+                    <div class="item">
+                        <strong class="tag-qw-title">⚡ Idées de quick wins</strong>
+                        <ul class="qw-list">
+                            <li><b>Bandeau Hero "8M+ Users" :</b> Test A/B injectant $100B et 8M+ clients sous le titre de la Homepage.</li>
+                            <li><b>Renommage H2 Comparaison :</b> Titres d'usage ("Idéal pour débuter", "Pour le trading quotidien").</li>
+                            <li><b>Widget "Avis" statique :</b> Bloc visuel (4.8/5 + avis) près du bouton Add to cart.</li>
+                        </ul>
+                    </div>
+                    <div class="item">
+                        <strong class="tag-debate">💡 Quick Win à débattre (Légal/Brand)</strong>
+                        <ul class="qw-list">
+                            <li><b>Le Tableau "Nous vs Eux" :</b> Créer un comparatif frontal sur la Homepage contre Metamask, Phantom et Rabby pour exposer leurs risques.</li>
+                        </ul>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <h3>D. Le tunnel FST</h3>
+                    <div class="item"><strong class="tag-idea">L'idée</strong>Créer une narration fluide "Device → Ledger Wallet".</div>
+                    <div class="item"><strong class="tag-action">L'initiative</strong>Déployer le composant "Post-purchase bridge" pour éduquer l'utilisateur et pousser l'app pendant l'attente.</div>
+                    <div class="item">
+                        <strong class="tag-qw-title">⚡ Idées de quick wins</strong>
+                        <ul class="qw-list">
+                            <li><b>Bouton Download Post-Achat :</b> CTA géant de téléchargement sur la page de confirmation de commande.</li>
+                            <li><b>Bandeau App Store Comparaison :</b> Bandeau "Gérez tout via Ledger Wallet" avec badges stores sous le tableau.</li>
+                            <li><b>Section "Next Steps" PDP :</b> Bloc 3 étapes : 1. Achetez 2. App 3. Swappez.</li>
+                            <li><b>QR Code Virtuel :</b> QR code à scanner sur desktop (MyOrder) pour forcer l'installation mobile.</li>
+                            <li><b>Sticky Footer Academy :</b> Footer "Prêt ? Achetez un Nano et téléchargez Ledger Wallet" sur les articles.</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="slide">
+            <h2><span class="badge badge-orange">2. EN PHASE D'EXPLORATION</span> Scoping & Discovery</h2>
+            
+            <div class="grid-3 fixed-height">
+                <div class="card">
+                    <h3>A. Parcours Segmentés</h3>
+                    <div class="item"><strong class="tag-idea">L'idée</strong>Approche centrée utilisateur ("Beginner" vs "Degen").</div>
+                    <div class="item"><strong class="tag-action">L'initiative</strong>Flux interactif sur les landing pages pour profiler.</div>
+                    <div class="item">
+                        <strong class="tag-qw-title">⚡ Idées à explorer</strong>
+                        <ul class="qw-list">
+                            <li><b>Bannière "Wallet Essentials" :</b> Bloc poussant le Cash to Stable, Recover, et la Card en top de page.</li>
+                            <li><b>Filtres 1-clic :</b> Boutons ("Je débute" / "Je trade") sur le catalogue.</li>
+                            <li><b>Quiz Pop-up Express :</b> Modale "Help me choose" avec 3 clics visuels.</li>
+                            <li><b>LP "Start here" :</b> Page ultra-épurée menant au Nano S Plus + App.</li>
+                        </ul>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <h3>B. Security Response Center</h3>
+                    <div class="item"><strong class="tag-idea">L'idée</strong>Prouver la résilience (bruit externe).</div>
+                    <div class="item"><strong class="tag-action">L'initiative</strong>Hub de transparence et base réactive via IA.</div>
+                    <div class="item">
+                        <strong class="tag-qw-title">⚡ Idées à explorer</strong>
+                        <ul class="qw-list">
+                            <li><b>"Trust Shield" Panier :</b> Encart "100% Secure Checkout" sous le total.</li>
+                            <li><b>Lien Footer "Transparency" :</b> Lien vers un article FAQ Légal sur les données.</li>
+                            <li><b>Bandeau FAQ Sécurité :</b> Accordéon CMS "Vos données protégées" en bas de PDP.</li>
+                            <li><b>Page "Audits & Certs" :</b> Page CMS simple listant le Donjon et ANSSI.</li>
+                            <li><b>Bannière Anti-Scam :</b> "Ledger ne demandera jamais vos 24 mots".</li>
+                        </ul>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <h3>C. Self-serve & Interactivité</h3>
+                    <div class="item"><strong class="tag-idea">L'idée</strong>Casser l'image purement promotionnelle.</div>
+                    <div class="item"><strong class="tag-action">L'initiative</strong>Développer le Ledger Playground et l'Academy.</div>
+                    <div class="item">
+                        <strong class="tag-qw-title">⚡ Idées à explorer</strong>
+                        <ul class="qw-list">
+                            <li><b>Embed Vidéo Tuto PDP :</b> Intégrer une vidéo éducative au milieu d'une fiche.</li>
+                            <li><b>Bannière Discord Academy :</b> Encart communautaire isolé sur les articles de blog.</li>
+                            <li><b>Micro-Reward Academy :</b> Code promo affiché en fin d'article clé complété.</li>
+                            <li><b>Hover "Inside Device" :</b> Vue Rayon-X de la puce sécurisée au survol produit.</li>
+                            <li><b>Visuel Interactif "Hotspots" :</b> Image UI App avec puces d'infos cliquables (Buy/Swap/Card).</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <button class="btn-export" id="exportBtn" onclick="exportPDF(event)">Export PDF</button>
+    <div class="progress" id="progress"></div>
+    <div class="nav-hint">Flèches ou Clic pour naviguer</div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script>
+        async function exportPDF(e) {
+            e.stopPropagation();
+            const btn = document.getElementById('exportBtn');
+            btn.disabled = true;
+            btn.textContent = 'Génération…';
+
+            try {
+                const allSlides = document.querySelectorAll('.slide');
+                const saved = currentSlide;
+                const PDF_W = 297, PDF_H = 210;
+                const RENDER_W = 1400;
+                const RENDER_H = Math.round(RENDER_W * PDF_H / PDF_W);
+                const pdf = new jspdf.jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+
+                for (let i = 0; i < allSlides.length; i++) {
+                    const slide = allSlides[i];
+                    const origStyle = slide.getAttribute('style') || '';
+
+                    slide.style.cssText = `
+                        position:relative !important; opacity:1 !important; visibility:visible !important;
+                        transform:none !important; width:${RENDER_W}px !important; height:${RENDER_H}px !important;
+                        background:#000 !important; padding:30px 50px !important; box-sizing:border-box !important;
+                        display:flex !important; flex-direction:column !important; justify-content:center !important;
+                        overflow:hidden !important;
+                    `;
+                    slide.querySelectorAll('.card').forEach(c => { c.style.overflow = 'visible'; c.style.height = 'auto'; });
+                    slide.querySelectorAll('.grid-2,.grid-3').forEach(g => { g.style.height = 'auto'; g.style.maxHeight = (RENDER_H - 100) + 'px'; });
+
+                    const canvas = await html2canvas(slide, {
+                        scale: 2, backgroundColor: '#000000',
+                        width: RENDER_W, height: RENDER_H,
+                        windowWidth: RENDER_W, windowHeight: RENDER_H,
+                        useCORS: true, scrollX: 0, scrollY: 0, x: 0, y: 0
+                    });
+
+                    if (i > 0) pdf.addPage();
+                    pdf.addImage(canvas.toDataURL('image/jpeg', 0.95), 'JPEG', 0, 0, PDF_W, PDF_H);
+
+                    slide.setAttribute('style', origStyle);
+                    slide.querySelectorAll('.card').forEach(c => { c.style.overflow = ''; c.style.height = ''; });
+                    slide.querySelectorAll('.grid-2,.grid-3').forEach(g => { g.style.height = ''; g.style.maxHeight = ''; });
+                }
+
+                showSlide(saved);
+                pdf.save('Web_Strategy_Alignment.pdf');
+            } catch (err) {
+                console.error('Export error:', err);
+            }
+
+            btn.disabled = false;
+            btn.textContent = 'Export PDF';
+        }
+    </script>
+    <script>
+        const slides = document.querySelectorAll('.slide');
+        const progressContainer = document.getElementById('progress');
+        let currentSlide = 0;
+
+        slides.forEach((_, index) => {
+            const dot = document.createElement('div');
+            dot.classList.add('dot');
+            if (index === 0) dot.classList.add('active');
+            progressContainer.appendChild(dot);
+        });
+
+        const dots = document.querySelectorAll('.dot');
+
+        function showSlide(index) {
+            slides[currentSlide].classList.remove('active');
+            dots[currentSlide].classList.remove('active');
+            currentSlide = index;
+            slides[currentSlide].classList.add('active');
+            dots[currentSlide].classList.add('active');
+        }
+
+        function nextSlide() { if (currentSlide < slides.length - 1) showSlide(currentSlide + 1); }
+        function prevSlide() { if (currentSlide > 0) showSlide(currentSlide - 1); }
+
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'ArrowRight' || e.key === 'Space') nextSlide();
+            if (e.key === 'ArrowLeft') prevSlide();
+        });
+        document.addEventListener('click', (e) => {
+            if (e.clientX > window.innerWidth / 2) nextSlide();
+            else prevSlide();
+        });
+    </script>
+</body>
+</html>
