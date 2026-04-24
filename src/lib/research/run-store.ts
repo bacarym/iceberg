@@ -22,9 +22,20 @@ function pathFor(runId: string): string {
 export async function writeRun(run: ResearchRun): Promise<void> {
   await ensureDir();
   const dest = pathFor(run.id);
-  const tmp = `${dest}.tmp`;
+  // Unique temp suffix prevents collisions when multiple concurrent writes
+  // target the same run (orchestrator runs agents in parallel and each
+  // updates the shared run object via writeRun).
+  const tmp = `${dest}.${process.pid}.${Math.random().toString(36).slice(2, 10)}.tmp`;
   await writeFile(tmp, JSON.stringify(run, null, 2), "utf-8");
-  await rename(tmp, dest);
+  try {
+    await rename(tmp, dest);
+  } catch (err: unknown) {
+    // If another concurrent rename beat us to it, the tmp may still exist.
+    // The destination is already correct (last-write-wins). Best-effort clean up.
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw err;
+    }
+  }
 }
 
 export async function readRun(runId: string): Promise<ResearchRun | null> {
