@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { useState, useEffect } from "react";
 import { cn } from "@/lib/utils";
 import { Icons } from "@/components/ui/icons";
+import type { ResearchProblem } from "@/types";
 
 // Simple markdown renderer
 function SimpleMarkdown({ content }: { content: string }) {
@@ -79,8 +80,11 @@ interface DeepResearchProps {
   savedReport?: SavedReport; // Restored from store
   onResearchComplete: (data: {
     report: string;
+    reportTitle?: string;
     agents: AgentStatus[];
-    stats: { totalSources: number; totalTimeMs: number };
+    stats: { totalSources: number; totalTimeMs: number; agentCount?: number };
+    topProblems?: ResearchProblem[];
+    insights?: string[];
   }) => void;
 }
 

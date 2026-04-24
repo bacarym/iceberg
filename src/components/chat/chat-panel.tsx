@@ -122,45 +122,6 @@ export function ChatPanel({
     };
   };
 
-  const handleResearchComplete = (data: {
-    results: any[];
-    analysis: any;
-    answer?: string;
-  }) => {
-    setResearchCompleted(true);
-    
-    // Update document with research findings
-    if (data.analysis) {
-      // Update validation level
-      const emoji = data.analysis.validationStrength === "strong" ? "🟢" : 
-                    data.analysis.validationStrength === "medium" ? "🟡" : "🔴";
-      updateDocumentByTitle("Validation Level", [{
-        id: Math.random().toString(36).slice(2),
-        type: "text",
-        value: `${emoji} ${data.analysis.validationStrength.charAt(0).toUpperCase() + data.analysis.validationStrength.slice(1)} - Sentiment: ${data.analysis.sentiment}`
-      }]);
-
-      // Update communities with sources
-      if (data.results.length > 0) {
-        const sources = data.results
-          .slice(0, 5)
-          .map(r => `${r.source}: ${r.title}`)
-          .join("\n");
-        updateDocumentByTitle("Communities", [{
-          id: Math.random().toString(36).slice(2),
-          type: "text",
-          value: sources
-        }]);
-      }
-
-      // Add pain points as findings
-      if (data.analysis.painPoints?.length > 0) {
-        const painPointsText = data.analysis.painPoints.join("\n• ");
-        addMessage("assistant", `**Research Complete!** Here's what I found:\n\n**Validation Strength:** ${emoji} ${data.analysis.validationStrength}\n\n**Key Pain Points Detected:**\n• ${painPointsText}\n\n${data.answer ? `**Summary:** ${data.answer}\n\n` : ""}What aspects would you like me to dig deeper into?`);
-      }
-    }
-  };
-
   // Handle deep research completion with report
   const handleDeepResearchComplete = (data: {
     report: string;

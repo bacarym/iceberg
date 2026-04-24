@@ -147,6 +147,7 @@ export interface Project {
   researchRuns?: ResearchRun[]; // v2: multiple research runs per project
   solutionState?: SolutionState; // Persisted solution design state
   productSpec?: ProductSpec; // Final product specification
+  brief?: Brief; // Solution Finalization — generated product brief
   createdAt: Date;
   updatedAt: Date;
 }
@@ -318,5 +319,60 @@ export interface ResearchRun {
   completedAt?: string;
   cancelledAt?: string;
   error?: string;
+}
+
+// ============================================================
+// Solution Finalization — Brief + Backlog
+// Spec: docs/superpowers/specs/2026-04-24-solution-brief-scoping-design.md
+// ============================================================
+
+export interface Persona {
+  name: string;
+  description: string;
+  quote?: string;
+  painPoints: string[];
+  goals: string[];
+}
+
+export interface MvpFeature {
+  id: string;
+  title: string;
+  priority: "P0" | "P1" | "P2";
+  description: string;
+  userStoryIds?: string[];
+}
+
+export interface UserFlow {
+  name: string;
+  steps: string[];
+}
+
+export interface TechStackRecommendation {
+  frontend: string;
+  backend: string;
+  database: string;
+  hosting: string;
+  thirdPartyApis: string[];
+  reasoning: string;
+}
+
+export interface Brief {
+  id: string;
+  projectId: string;
+  generatedAt: string;
+  executiveSummary: string;
+  personas: Persona[];
+  problemEvidence: {
+    problem: string;
+    intensity: number;
+    mentions: number;
+    quote?: string;
+    sources: number;
+  };
+  solutionOverview: string;
+  mvpFeatures: MvpFeature[];
+  userFlows: UserFlow[];
+  techStack: TechStackRecommendation;
+  markdown: string;
 }
 
