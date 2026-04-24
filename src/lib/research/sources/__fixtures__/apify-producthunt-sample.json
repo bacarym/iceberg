@@ -1,0 +1,44 @@
+[
+  {
+    "url": "https://www.producthunt.com/posts/safebox-hw",
+    "name": "SafeBox HW",
+    "tagline": "A simpler hardware wallet for newcomers",
+    "votesCount": 412,
+    "commentsCount": 87,
+    "makerName": "Jane Ops",
+    "launchedAt": "2024-02-10",
+    "description": "SafeBox aims to be a simpler hardware wallet experience. Pre-installed apps, 5-minute setup, and a single recovery phrase you write down once.",
+    "topComments": [
+      {
+        "author": "crypto_dad",
+        "text": "Finally, something my wife might actually use. Setup friction on Ledger was the deal-breaker for us.",
+        "votes": 34,
+        "publishedAt": "2024-02-10"
+      },
+      {
+        "author": "security_first",
+        "text": "Concerned about closed-source firmware. Ledger's Recover scandal is still fresh in my mind.",
+        "votes": 28,
+        "publishedAt": "2024-02-11"
+      }
+    ]
+  },
+  {
+    "url": "https://www.producthunt.com/posts/onboard-crypto",
+    "name": "OnboardCrypto",
+    "tagline": "A Duolingo-style crypto setup coach",
+    "votesCount": 278,
+    "commentsCount": 53,
+    "makerName": "Alex Buildr",
+    "launchedAt": "2023-11-22",
+    "description": "Walks newbies through setting up their first hardware wallet step-by-step, with bite-sized lessons.",
+    "topComments": [
+      {
+        "author": "hw_wallet_fan",
+        "text": "This is what Ledger and Trezor should have built years ago.",
+        "votes": 19,
+        "publishedAt": "2023-11-22"
+      }
+    ]
+  }
+]

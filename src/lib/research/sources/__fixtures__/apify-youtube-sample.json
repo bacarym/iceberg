@@ -1,0 +1,52 @@
+[
+  {
+    "url": "https://www.youtube.com/watch?v=abcdef12345",
+    "title": "Ledger Nano X Review 2024 - Is it STILL Worth It?",
+    "id": "abcdef12345",
+    "channelName": "Crypto Reviews HQ",
+    "channelUrl": "https://www.youtube.com/@cryptoreviewshq",
+    "viewCount": 125400,
+    "likes": 3210,
+    "commentsCount": 412,
+    "date": "2024-04-18",
+    "duration": "12:45",
+    "description": "In this honest review we cover the setup nightmare, the Ledger Live app crashes, and whether Trezor is now a better choice.",
+    "subtitles": "Hey everyone, welcome back. Today we're looking at the Ledger Nano X, honestly the setup process was painful. It took me 45 minutes just to install the Bitcoin app through Ledger Live, and during that time the device froze twice. Let's talk about why...",
+    "topComments": [
+      {
+        "author": "@skepticaluser",
+        "text": "Same experience here. Setup is a nightmare. Moved to Trezor after this.",
+        "likes": 147,
+        "publishedAt": "2024-04-20"
+      },
+      {
+        "author": "@ledgerdefender",
+        "text": "Skill issue. Worked fine for me in 20 minutes.",
+        "likes": 23,
+        "publishedAt": "2024-04-22"
+      }
+    ]
+  },
+  {
+    "url": "https://www.youtube.com/watch?v=xyz9876",
+    "title": "I Lost Access to My Ledger — Full Recovery Story",
+    "id": "xyz9876",
+    "channelName": "Chain Stories",
+    "channelUrl": "https://www.youtube.com/@chainstories",
+    "viewCount": 58900,
+    "likes": 1420,
+    "commentsCount": 287,
+    "date": "2024-03-05",
+    "duration": "18:22",
+    "description": "How I spent 3 weeks recovering access to my funds after my Ledger device failed. What I learned about self-custody.",
+    "subtitles": "So three weeks ago my Ledger stopped working. Completely bricked after a firmware update. Here's what I went through to recover my funds and what I wish I'd known before buying...",
+    "topComments": [
+      {
+        "author": "@crypto_newbie",
+        "text": "This is why I'm scared to self-custody. Are all hardware wallets this fragile?",
+        "likes": 89,
+        "publishedAt": "2024-03-06"
+      }
+    ]
+  }
+]

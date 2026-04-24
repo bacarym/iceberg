@@ -1,0 +1,46 @@
+{
+  "hits": [
+    {
+      "objectID": "38715283",
+      "title": "Show HN: I built a tool that helps founders find real user problems",
+      "url": "https://example.com/tool",
+      "author": "ycstartupfounder",
+      "points": 142,
+      "num_comments": 58,
+      "story_text": null,
+      "created_at": "2024-06-12T09:15:00.000Z",
+      "created_at_i": 1718183700,
+      "_tags": ["story", "show_hn"]
+    },
+    {
+      "objectID": "38712100",
+      "title": "Ask HN: Why is hardware wallet onboarding still so bad?",
+      "url": null,
+      "author": "cryptoskeptic",
+      "points": 87,
+      "num_comments": 94,
+      "story_text": "I've been trying to help my parents set up a Ledger and the process is full of papercuts. Setup takes 45+ minutes of reading, the PIN entry is unintuitive, and recovery phrases are a UX disaster. Why has no one fixed this in 2024?",
+      "created_at": "2024-05-28T14:22:00.000Z",
+      "created_at_i": 1716905320,
+      "_tags": ["story", "ask_hn"]
+    },
+    {
+      "objectID": "38700555",
+      "title": "The invisible tax of crypto self-custody",
+      "url": "https://blog.example.com/invisible-tax",
+      "author": "chainanalyst",
+      "points": 312,
+      "num_comments": 201,
+      "story_text": null,
+      "created_at": "2024-04-03T11:00:00.000Z",
+      "created_at_i": 1712142000,
+      "_tags": ["story", "front_page"]
+    }
+  ],
+  "nbHits": 3,
+  "page": 0,
+  "nbPages": 1,
+  "hitsPerPage": 20,
+  "query": "hardware wallet onboarding",
+  "params": "query=hardware+wallet+onboarding"
+}

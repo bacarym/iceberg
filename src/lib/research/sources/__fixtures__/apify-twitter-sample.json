@@ -1,0 +1,53 @@
+[
+  {
+    "id": "1789023456789012345",
+    "url": "https://x.com/cryptofan/status/1789023456789012345",
+    "text": "Just spent 3 hours trying to restore my Ledger from seed phrase. Who designed this UX? Absolute nightmare. Support hasn't replied to my ticket in 4 days.",
+    "author": {
+      "userName": "cryptofan",
+      "name": "Crypto Fan",
+      "followersCount": 4231
+    },
+    "retweetCount": 18,
+    "replyCount": 42,
+    "likeCount": 203,
+    "viewCount": 18450,
+    "createdAt": "Mon May 13 14:22:00 +0000 2024",
+    "lang": "en",
+    "hashtags": ["#Ledger", "#Crypto"]
+  },
+  {
+    "id": "1788554321098765432",
+    "url": "https://x.com/hwwalletpro/status/1788554321098765432",
+    "text": "Ledger shipping is still the biggest pain point for newbies. I've onboarded 30+ friends to crypto in the last year and half gave up waiting for their device to arrive.",
+    "author": {
+      "userName": "hwwalletpro",
+      "name": "HW Wallet Pro",
+      "followersCount": 12800
+    },
+    "retweetCount": 54,
+    "replyCount": 28,
+    "likeCount": 412,
+    "viewCount": 55300,
+    "createdAt": "Sat May 11 09:10:00 +0000 2024",
+    "lang": "en",
+    "hashtags": ["#Ledger", "#Shipping"]
+  },
+  {
+    "id": "1787654321098765432",
+    "url": "https://x.com/degentrader/status/1787654321098765432",
+    "text": "hot take: hardware wallets are still 5 years behind iPhone UX. my grandma can use an iPhone but she'd break her Ledger in 30 seconds.",
+    "author": {
+      "userName": "degentrader",
+      "name": "Degen Trader",
+      "followersCount": 8500
+    },
+    "retweetCount": 12,
+    "replyCount": 17,
+    "likeCount": 98,
+    "viewCount": 7200,
+    "createdAt": "Thu May 09 20:44:00 +0000 2024",
+    "lang": "en",
+    "hashtags": []
+  }
+]
