@@ -1,0 +1,29 @@
+[
+  {
+    "title": "My Ledger stopped working after firmware update",
+    "url": "https://reddit.com/r/ledgerwallet/comments/abc123",
+    "body": "Updated to latest firmware and now my Ledger Nano X is bricked. Support ticket 3 days, no response.",
+    "author": "user1",
+    "upVotes": 42,
+    "createdAt": "2024-11-10T12:00:00.000Z",
+    "numberOfComments": 12,
+    "comments": [
+      {
+        "body": "Same happened to me. This is unacceptable.",
+        "author": "user2",
+        "upVotes": 8,
+        "createdAt": "2024-11-10T13:00:00.000Z"
+      }
+    ]
+  },
+  {
+    "title": "Anyone else having trouble with Ledger Live syncing?",
+    "url": "https://reddit.com/r/ledgerwallet/comments/def456",
+    "body": "It keeps getting stuck at 47%. Tried reinstall, router restart, nothing works.",
+    "author": "user3",
+    "upVotes": 15,
+    "createdAt": "2024-12-01T08:00:00.000Z",
+    "numberOfComments": 5,
+    "comments": []
+  }
+]

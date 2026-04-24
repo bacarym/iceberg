@@ -1,0 +1,19 @@
+{
+  "answer": "Users report common pain points with Ledger: slow customer support, firmware bugs, and shipping delays.",
+  "results": [
+    {
+      "title": "Ledger review 2024: still the best hardware wallet?",
+      "url": "https://example-blog.com/ledger-review",
+      "content": "After 6 months of daily use, I have a lot to say about Ledger. The UX is dated and support is slow to respond.",
+      "score": 0.89,
+      "published_date": "2024-10-15"
+    },
+    {
+      "title": "Why I stopped using Ledger",
+      "url": "https://mediumblog.example/why-stop-ledger",
+      "content": "The leak scandal and poor recovery experience pushed me to Trezor. Here is my journey.",
+      "score": 0.82,
+      "published_date": "2024-08-20"
+    }
+  ]
+}
