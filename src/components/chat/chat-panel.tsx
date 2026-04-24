@@ -63,7 +63,6 @@ export function ChatPanel({
     getCurrentProject,
     topic,
     updateDocumentByTitle,
-    addMessage,
     getResearchReport,
     setResearchReport,
     getSolutionState,
@@ -346,8 +345,6 @@ export function ChatPanel({
       }
     }, 300);
   };
-
-  const { targetAudience, problem, fullContext, researchTopic } = getQualificationData();
 
   return (
     <div className="flex flex-col h-full bg-bg">
