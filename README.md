@@ -1,36 +1,71 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Iceberg
 
-## Getting Started
+_Find problems worth solving._
 
-First, run the development server:
+An internal AI product-discovery tool that helps founders validate real user pain points before building. Guided 3-phase workflow:
+
+1. **Discover** — AI coach asks clarifying questions about a topic.
+2. **Validate** — multi-source research agents (Reddit, Twitter/X, YouTube, ProductHunt, HN, web) produce a report with prioritized problems, quotes, and actionable solutions.
+3. **Solution** — 5-level methodology designs a product spec, then generates either a **Build Brief** (exportable PRD) or a **Scoping Mode** (user-story backlog with Given/When/Then acceptance criteria).
+
+## Stack
+
+Next.js 16 · React 19 · TypeScript 5 · Tailwind 4 · Zustand · Gemini · Tavily · Apify · Vitest.
+
+## Quick start
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+cp .env.local.example .env.local   # if exists — otherwise create .env.local with the keys below
+npm run dev                        # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Required env vars in `.env.local`:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```
+GEMINI_API_KEY=...
+TAVILY_API_KEY=...
+APIFY_API_KEY=...
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Optional overrides:
 
-## Learn More
+```
+GEMINI_MODEL=gemini-2.0-flash
+APIFY_REDDIT_ACTOR_ID=...
+APIFY_TWITTER_ACTOR_ID=...
+APIFY_YOUTUBE_ACTOR_ID=...
+APIFY_PRODUCTHUNT_ACTOR_ID=...
+```
 
-To learn more about Next.js, take a look at the following resources:
+## Scripts
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```bash
+npm run dev             # dev server
+npm run dev:fresh       # dev server with wiped .next
+npm run build           # production build
+npm run start           # serve built app
+npm run lint            # eslint
+npm test                # vitest (one-shot)
+npm run test:watch      # vitest watch mode
+npm run test:ui         # vitest UI
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## State of the project
 
-## Deploy on Vercel
+See **[`AGENTS.md`](./AGENTS.md)** for the full snapshot: what's shipped, what's not, key files, resume guide for future AI agents.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Recent milestones:
+- **Solution Finalization** (M1 Brief + M2 Scoping + M3 Polish) — feature complete.
+- **Research v2** (M1 Foundation + M2 Sources + Plan Editor UI) — feature complete; M3 (re-run, custom agents) is the next milestone.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Documentation
+
+```
+docs/
+├── research-v2/               # Research v2 milestone status docs
+├── solution-finalization/     # Solution Brief + Scoping status docs
+└── superpowers/
+    ├── specs/                 # Design specs per feature
+    └── plans/                 # Task-by-task implementation plans
+```

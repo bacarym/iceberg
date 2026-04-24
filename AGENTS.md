@@ -1,0 +1,241 @@
+# Agent Handoff — Iceberg
+
+> **Entry point for any AI agent resuming work on this repo.** Read this first.
+> Last updated: 2026-04-24 (end of deep-work session that shipped Solution Finalization + Research v2 M1–M2).
+
+---
+
+## What Iceberg is
+
+Internal product-discovery tool (Next.js 16, React 19, TypeScript, Tailwind 4, Zustand + localStorage, Gemini + Tavily/Apify). Helps founders find **problems worth solving** before building:
+
+1. **Discover** (ideation) — AI coach asks clarifying questions about a topic the user is curious about.
+2. **Validate** (research) — multi-source agent research (Reddit, Twitter/X, YouTube, ProductHunt, HN, generic web) via Tavily + Apify. Generates a report with top problems, intensities, user quotes, actionable solutions.
+3. **Solution** — 5-level guided methodology to design a product based on research findings. Ends with either a **Build Brief** (lean PRD, exportable as Markdown / PDF) or a **Scoping Mode** (MVP features → user stories with Given/When/Then acceptance criteria).
+
+No auth, no backend — single-user / small-team localStorage-based. **Branch:** `research-v2` is the working branch.
+
+---
+
+## Current state (snapshot 2026-04-24 22h35)
+
+**All green:**
+
+- **`npm test`** → 23 files, 181 tests pass, ~2.5s.
+- **`npx tsc --noEmit`** → clean.
+- **`npm run build`** → exit 0 in 7.6s. 14 routes compiled.
+
+**Branch:** `research-v2` (local only; no remote push yet — no remote is configured).
+
+**Commits in this session** (newest → oldest; full history via `git log --oneline -25`):
+
+```
+a4b532e test(research-v2): fix hn-algolia assertion typo
+c6b5313 chore(research-v2): remove unused destructured vars after DeepResearch removal
+5f54271 docs(research-v2): M2 status doc
+587e4c7 chore(research-v2): M2 — delete legacy v1 routes + DeepResearch component
+cc1450a feat(research-v2): M2 — Plan Editor + Running UIs + cost estimator + cancel action
+e3e1c82 feat(research-v2): M2 — auto-fallback to Tavily on primary empty/error
+bac797f feat(research-v2): M2 sources — twitter, youtube, producthunt, hn-algolia + full catalog
+d2ce81e test(solution): fix Response body reuse in retry-fail mocks
+a85df90 feat(research-v2): M1 API routes + store + smoke test + status doc
+7447dcc feat(research-v2): planner, orchestrator, synthesizer + race-safe run-store
+0e4bf4b feat(research-v2): ApifyClient, run-store, apify-reddit + tavily source modules
+cbe3138 feat(research-v2): add agent catalog + SourceModule interface + registry
+c3ff771 feat(solution-polish): M3 — PDF export + loading skeletons + done doc
+f5354a3 feat(solution-scoping): M2 UI — ScopingWizard + ChatPanel integration
+20cc72d feat(solution-scoping): backend + store for Scoping Mode
+1716502 feat(solution-brief): M1 UI — SolutionFinale + XSS-safe BriefPreview
+...
+```
+
+---
+
+## What shipped in this session
+
+### Track B — Solution Finalization (M1 + M2 + M3 — FEATURE COMPLETE)
+
+Spec: `docs/superpowers/specs/2026-04-24-solution-brief-scoping-design.md`
+Plans: `docs/superpowers/plans/2026-04-24-solution-{brief,scoping,polish}-milestone-{1,2,3}.md`
+QA review integrated: `docs/superpowers/plans/2026-04-24-solution-qa-review.md`
+Status: `docs/solution-finalization/milestones-done.md`
+
+- **Types** (`src/types/index.ts`): `Brief`, `Persona`, `MvpFeature`, `UserFlow`, `TechStackRecommendation`, `AcceptanceCriterion`, `BacklogStory`, `Backlog`; `Project.brief?` and `Project.backlog?`.
+- **Generators** (`src/lib/`): `brief-generator.ts` (prompt + strict-JSON parse + deterministic markdown serializer), `scoping-generator.ts` (draft + refine prompts + parsers for `regenerate-ac` / `split` / `refine-title`).
+- **API routes**: `POST /api/solution/brief`, `POST /api/solution/scoping`, `POST /api/solution/scoping/refine` — each with Gemini call + one retry on invalid JSON + strict schema guards.
+- **Store actions** (`src/store/project-store.ts`): `setBrief`/`getBrief`/`clearBrief`, `setBacklog`/`updateStory`/`splitStory`/`deleteStory`/`clearBacklog`; plus enhanced `updateDocumentByTitle` that auto-creates missing sections (with regression tests for legacy callers).
+- **Components** (`src/components/chat/`):
+  - `solution-finale.tsx` — fork card with two CTAs, adaptive layout when one artifact exists.
+  - `brief-preview.tsx` + exported `SimpleMarkdown` — **XSS-safe** markdown renderer (escapes raw HTML before applying bold regex — see `simple-markdown.test.tsx`). Toolbar: Copy / Download .md / Save as PDF / Regenerate.
+  - `scoping-wizard.tsx` — wizard + table modes, inline AC editing, **modal-based** delete (replaces native `window.confirm`), regen-AC / split / delete story actions with loading states.
+- **Export helpers** (`src/lib/export.ts`): `backlogToMarkdown`, `exportBacklogAsMarkdown`, `generateBriefPDFHTML`, `exportBriefAsPDF` (uses native `window.print()` pattern — no new deps).
+- **ChatPanel wiring**: loading skeletons during generation, error banners with inline Retry, brief mirrored into Document Panel as "Build Brief" section.
+
+### Track A — Research v2 (M1 + M2 — FEATURE COMPLETE)
+
+Spec: `docs/superpowers/specs/2026-04-24-research-v2-catalog-design.md`
+Plan M1: `docs/superpowers/plans/2026-04-24-research-v2-milestone-1.md`
+Status M1: `docs/research-v2/milestone-1-done.md`
+Status M2: `docs/research-v2/milestone-2-done.md`
+
+- **Catalog + types** (`src/lib/research/catalog.ts` + `src/types/index.ts`): 8 agents / 5 sources + 1 fallback.
+- **Source modules** (`src/lib/research/sources/`):
+  - `apify-client.ts` — shared polling/timeout/abort client.
+  - `apify-reddit.ts`, `apify-twitter.ts`, `apify-youtube.ts`, `apify-producthunt.ts`, `hn-algolia.ts`, `tavily.ts`.
+  - `index.ts` (registry) + `bootstrap.ts` + per-source fixtures and tests under `__fixtures__/`.
+- **Orchestration** (`src/lib/research/`): `planner.ts`, `orchestrator.ts` (parallel exec + auto-fallback to Tavily on empty/error from primary source), `synthesizer.ts`, `run-store.ts` (race-safe filesystem persistence at `.runs/` — gitignored).
+- **Routes**: `POST /api/research/plan`, `POST /api/research/run` (actions: `start` / `rerun-agent` / `add-agent` / `cancel`), `GET /api/research/run/[runId]`.
+- **UI**: Plan Editor + Running UI + cost estimator.
+- **Cleanup**: **legacy v1 routes deleted** (`/api/research`, `/api/research/smart`, `/api/research/deep`) and old `DeepResearch` component removed.
+
+### Unchanged from before this session
+
+- `/api/chat`, `/api/solution/analyze`, `/api/solution/welcome` — still the Gemini coach for the conversational parts.
+- `Phase` type stays `"ideation" | "research" | "solution"` — **no new phase added** (Build deliverables live inline at end of Solution phase, per spec Approach 1).
+
+---
+
+## What's NOT shipped (known limits / next candidates)
+
+These are explicitly out of scope for what we just did. Pick up here if resuming.
+
+### Research v2 — Milestone 3 (re-run, custom agents, polish)
+
+Still TBD (spec §13 Milestone 3). Features:
+- Re-run a single agent on a completed run (keep-previous vs. replace).
+- Add a new custom agent to a completed run; save to a user-level catalog (`userAgentCatalog` in the store).
+- Cleanup cron for `.runs/*.json` (24h TTL).
+- Test coverage check: `lib/research/` ≥ 70% line coverage.
+- Smoke E2E scenario (optional).
+
+API skeleton is already in place (`POST /api/research/run` accepts `action: "rerun-agent" | "add-agent"` — they currently return `501 Not yet supported in M1`; Track A M2 added `cancel` action but not rerun/add-agent yet — verify via the route file before resuming).
+
+### Solution Finalization — follow-ups
+
+Deferred from QA review (see `docs/superpowers/plans/2026-04-24-solution-qa-review.md`):
+- Extract a shared `src/lib/gemini-client.ts` helper to dedupe `callGemini` across the 3 solution routes (post-refactor, not urgent — currently copy-pasted).
+- Spec §9.1 says "Gemini 4xx/5xx → 502", our routes return 500 in the catch block — intentional for consistency with existing `/api/chat` and `/api/solution/analyze`. Align if/when standardizing.
+- Consider enforcing "5-15 stories" range in `parseBacklogJSON` (currently permissive).
+- Escape markdown control chars (`**`, `>`, backticks) in `backlogToMarkdown` if story titles can contain them.
+- Playwright E2E scenario (complete Level 5 → generate brief → export .md) — tagged as stretch goal.
+
+### Non-goals (not planned, don't start without user OK)
+
+- No authentication, no multi-user, no backend DB (kept localStorage-only).
+- No Jira/Linear/Notion direct API push (users export markdown and import manually).
+- No PDF server-side rendering (print-dialog pattern is the approach).
+- No wireframe generation / GTM / pricing sections in the brief — future deliverable types.
+
+---
+
+## How to develop
+
+```bash
+# Dev
+npm run dev              # http://localhost:3000
+
+# Quality gates
+npm test                 # 181 tests, ~2.5s
+npx tsc --noEmit         # type check, ~3s
+npm run build            # prod build, ~7.6s
+
+# Env required in .env.local (gitignored):
+#   GEMINI_API_KEY=...
+#   GEMINI_MODEL=gemini-2.0-flash  (optional, default)
+#   TAVILY_API_KEY=...
+#   APIFY_API_KEY=...              (required for apify-* sources)
+#   APIFY_REDDIT_ACTOR_ID=...      (optional overrides per source)
+#   APIFY_TWITTER_ACTOR_ID=...
+#   APIFY_YOUTUBE_ACTOR_ID=...
+#   APIFY_PRODUCTHUNT_ACTOR_ID=...
+```
+
+The `.runs/` directory is created on demand by the research orchestrator and is gitignored.
+
+---
+
+## Key file map
+
+```
+src/
+├── app/
+│   ├── api/
+│   │   ├── chat/route.ts                          # conversational coach (Gemini, ideation + solution phases)
+│   │   ├── research/
+│   │   │   ├── plan/route.ts                      # v2 planner (catalog-aware)
+│   │   │   ├── run/route.ts                       # v2 dispatcher (start/rerun-agent/add-agent/cancel)
+│   │   │   └── run/[runId]/route.ts               # v2 status polling
+│   │   └── solution/
+│   │       ├── analyze/route.ts                   # 5-level analyzer (extracts decisions + next question)
+│   │       ├── welcome/route.ts                   # intro message
+│   │       ├── brief/route.ts                     # NEW — build brief generator
+│   │       ├── scoping/route.ts                   # NEW — backlog generator
+│   │       └── scoping/refine/route.ts            # NEW — single-story refinement
+│   ├── app/[projectId]/page.tsx                   # main app shell
+│   ├── dashboard/page.tsx                         # project list
+│   ├── login/page.tsx                             # placeholder login
+│   └── page.tsx                                   # landing
+├── components/
+│   ├── chat/
+│   │   ├── chat-panel.tsx                         # orchestrates phase UIs + solution finalization block
+│   │   ├── research-plan-editor.tsx               # v2 plan editor UI
+│   │   ├── research-running.tsx                   # v2 running progress UI
+│   │   ├── research-summary.tsx                   # existing, shows top problems post-research
+│   │   ├── solution-finale.tsx                    # NEW — fork card at end of Level 5
+│   │   ├── brief-preview.tsx                      # NEW — renders brief + exports (incl. SimpleMarkdown XSS-safe renderer)
+│   │   └── scoping-wizard.tsx                     # NEW — wizard + table modes for backlog
+│   ├── document/                                  # document panel
+│   ├── sidebar/                                   # phase navigation
+│   └── ui/icons.tsx                               # Icons object backed by lucide-react
+├── lib/
+│   ├── brief-generator.ts                         # NEW
+│   ├── scoping-generator.ts                       # NEW
+│   ├── export.ts                                  # markdown/PDF export helpers (extended)
+│   ├── research/
+│   │   ├── catalog.ts                             # AGENT_CATALOG (8 agents)
+│   │   ├── planner.ts                             # Gemini → ResearchRun draft
+│   │   ├── orchestrator.ts                        # parallel exec + Tavily fallback
+│   │   ├── synthesizer.ts                         # per-agent analyze + final synthesis
+│   │   ├── run-store.ts                           # race-safe FS persistence
+│   │   └── sources/
+│   │       ├── types.ts, index.ts, bootstrap.ts   # SourceModule + registry
+│   │       ├── apify-client.ts                    # shared polling/timeout/abort
+│   │       ├── apify-{reddit,twitter,youtube,producthunt}.ts
+│   │       ├── hn-algolia.ts
+│   │       ├── tavily.ts
+│   │       └── __fixtures__/                      # real-shape test fixtures
+│   └── utils.ts
+├── store/
+│   └── project-store.ts                           # Zustand + localStorage; brief/backlog actions added
+└── types/
+    └── index.ts                                   # single source of truth for all types
+```
+
+---
+
+## How to resume
+
+If you're a new agent (or future-me) picking this up:
+
+1. Read this file.
+2. `git status` and `git log --oneline -10` — confirm no uncommitted work and where we are.
+3. `npm test && npx tsc --noEmit && npm run build` — confirm everything still green.
+4. Decide what to work on from the **Not shipped** section above. Most likely next step: **Research v2 M3** (re-run / add-agent / user catalog) since Solution Finalization is feature-complete.
+5. If starting a substantial new feature, run the brainstorming flow (`docs/superpowers/specs/`) first, don't jump to code.
+
+## How to talk to the user
+
+- Works in French primarily; responses in French are natural.
+- Is pragmatic about token budget — prefers inline execution of simple tasks over dispatching subagents for everything.
+- Values concision: big bullet summaries > long prose.
+- Uses `skip` on questions they don't want to answer — interpret that as "just pick something reasonable and continue".
+- Tends to break up commands that take > ~30s into background-run-with-poll patterns.
+
+---
+
+## Guardrails
+
+- **Never** push to a remote without explicit user request (no remote configured today anyway).
+- **Never** add an npm dependency unless strictly necessary (the session goal was zero new deps and it held).
+- **Never** delete docs / plans / specs unless the user explicitly asks.
+- **Always** keep tests green before committing a feature change.
