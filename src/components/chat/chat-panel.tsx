@@ -8,7 +8,9 @@ import { ChatInput } from "./chat-input";
 import { DeepResearch } from "./deep-research";
 import { ResearchSummary } from "./research-summary";
 import { SolutionProgress } from "./solution-progress";
-import type { Message, Phase, ResearchReport, ResearchProblem } from "@/types";
+import { SolutionFinale } from "./solution-finale";
+import { BriefPreview } from "./brief-preview";
+import type { Brief, Message, Phase, ResearchReport, ResearchProblem } from "@/types";
 import { useProjectStore } from "@/store/project-store";
 
 interface ChatPanelProps {
@@ -46,8 +48,56 @@ export function ChatPanel({
   const config = phaseConfig[currentPhase];
   const [showResearch, setShowResearch] = useState(false);
   
-  const { getCurrentProject, topic, updateDocumentByTitle, addMessage, getResearchReport, setResearchReport, getSolutionState } = useProjectStore();
+  const { getCurrentProject, topic, updateDocumentByTitle, addMessage, getResearchReport, setResearchReport, getSolutionState, setBrief, getBrief, clearBrief } = useProjectStore();
   const project = getCurrentProject();
+  const brief = getBrief();
+
+  const [isGenerating, setIsGenerating] = useState<"brief" | "backlog" | null>(null);
+  const [briefError, setBriefError] = useState<string | null>(null);
+
+  const handleGenerateBrief = async () => {
+    const proj = getCurrentProject();
+    if (!proj || !proj.productSpec) return;
+    setIsGenerating("brief");
+    setBriefError(null);
+    try {
+      const res = await fetch("/api/solution/brief", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          projectId: proj.id,
+          projectName: proj.name,
+          productSpec: proj.productSpec,
+          selectedProblem: useProjectStore.getState().getSelectedProblem() || undefined,
+          researchReport:
+            proj.researchReport ??
+            (proj.researchRuns && proj.researchRuns[0]?.report) ??
+            undefined,
+        }),
+      });
+      if (!res.ok) {
+        const err = (await res.json()) as { error?: string };
+        throw new Error(err.error || "Brief generation failed");
+      }
+      const data = (await res.json()) as { brief: Brief };
+      setBrief(data.brief);
+      updateDocumentByTitle("Build Brief", [
+        { id: Math.random().toString(36).slice(2), type: "text", value: data.brief.markdown },
+      ]);
+    } catch (err) {
+      setBriefError((err as Error).message);
+    } finally {
+      setIsGenerating(null);
+    }
+  };
+
+  const handleRegenerateBrief = async () => {
+    clearBrief();
+    await handleGenerateBrief();
+  };
+
+  const solutionComplete = !!project?.solutionState?.isComplete;
+  const showSolutionFinale = project?.currentPhase === "solution" && solutionComplete;
   
   // Get persisted research report from store
   const savedReport = getResearchReport();
@@ -312,6 +362,38 @@ export function ChatPanel({
                 onProblemClick={handleProblemClick}
                 onViewFullReport={handleViewFullReport}
               />
+            </div>
+          </div>
+        )}
+
+        {/* Solution Finalization — Brief fork at end of Level 5 */}
+        {showSolutionFinale && project && (
+          <div className="p-6">
+            <div className="max-w-3xl mx-auto space-y-4">
+              <SolutionFinale
+                hasBrief={!!brief}
+                hasBacklog={false}
+                isGenerating={isGenerating}
+                onGenerateBrief={handleGenerateBrief}
+                onGenerateBacklog={() => {}}
+                briefGeneratedAt={brief?.generatedAt}
+              />
+              {briefError && (
+                <div className="p-3 bg-error-muted border border-error/30 text-error rounded-xl text-sm flex items-center justify-between">
+                  <span>{briefError}</span>
+                  <button onClick={handleGenerateBrief} className="underline font-medium">
+                    Retry
+                  </button>
+                </div>
+              )}
+              {brief && (
+                <BriefPreview
+                  brief={brief}
+                  projectName={project.name}
+                  onRegenerate={handleRegenerateBrief}
+                  isRegenerating={isGenerating === "brief"}
+                />
+              )}
             </div>
           </div>
         )}
