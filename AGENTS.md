@@ -200,9 +200,8 @@ src/
 │   │       ├── scoping/route.ts                   # NEW — backlog generator
 │   │       └── scoping/refine/route.ts            # NEW — single-story refinement
 │   ├── app/[projectId]/page.tsx                   # main app shell
-│   ├── dashboard/page.tsx                         # project list
-│   ├── login/page.tsx                             # placeholder login
-│   └── page.tsx                                   # landing
+│   ├── dashboard/page.tsx                         # project list (entry point — internal tool, no auth)
+│   └── page.tsx                                   # redirect → /dashboard
 ├── components/
 │   ├── chat/
 │   │   ├── chat-panel.tsx                         # orchestrates phase UIs + solution finalization block

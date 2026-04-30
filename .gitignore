@@ -42,3 +42,6 @@ next-env.d.ts
 
 # research v2 — server-side run storage
 /.runs/
+
+# claude code workflow markers (local-only)
+.claude/
