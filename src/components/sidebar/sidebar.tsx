@@ -77,7 +77,7 @@ export function Sidebar({
               <Icons.document className="w-4 h-4 text-primary" />
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-sm font-medium text-fg truncate">
+              <p className="text-sm font-semibold text-fg truncate">
                 {projectName || "New project"}
               </p>
               <p className="text-xs text-fg-muted">Active project</p>
@@ -135,30 +135,20 @@ export function Sidebar({
       {/* Footer */}
       <div className="p-3 border-t border-line/50">
         {!isCollapsed ? (
-          <div className="flex items-center justify-between">
-            <Link 
-              href="/dashboard" 
-              className="flex items-center gap-2 px-3 py-2 rounded-xl text-fg-muted text-sm hover:bg-bg-secondary hover:text-fg transition-all"
-            >
-              <Icons.arrowRight className="w-4 h-4 rotate-180" />
-              <span>Dashboard</span>
-            </Link>
-            <button className="p-2 rounded-lg hover:bg-bg-secondary text-fg-muted hover:text-fg transition-colors">
-              <Icons.settings className="w-4 h-4" />
-            </button>
-          </div>
+          <Link 
+            href="/dashboard" 
+            className="flex items-center gap-2 px-3 py-2 rounded-xl text-fg-muted text-sm hover:bg-bg-secondary hover:text-fg transition-all"
+          >
+            <Icons.arrowRight className="w-4 h-4 rotate-180" />
+            <span>Dashboard</span>
+          </Link>
         ) : (
-          <div className="space-y-1">
-            <Link 
-              href="/dashboard" 
-              className="w-10 h-10 rounded-xl flex items-center justify-center mx-auto hover:bg-bg-secondary text-fg-muted hover:text-fg transition-colors"
-            >
-              <Icons.arrowRight className="w-4 h-4 rotate-180" />
-            </Link>
-            <button className="w-10 h-10 rounded-xl flex items-center justify-center mx-auto hover:bg-bg-secondary text-fg-muted hover:text-fg transition-colors">
-              <Icons.settings className="w-4 h-4" />
-            </button>
-          </div>
+          <Link 
+            href="/dashboard" 
+            className="w-10 h-10 rounded-xl flex items-center justify-center mx-auto hover:bg-bg-secondary text-fg-muted hover:text-fg transition-colors"
+          >
+            <Icons.arrowRight className="w-4 h-4 rotate-180" />
+          </Link>
         )}
       </div>
     </motion.aside>

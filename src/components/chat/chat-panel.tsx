@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useEffect, useState } from "react";
+import { useRef, useEffect, useState, Fragment } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Icons } from "@/components/ui/icons";
 import { ChatMessage, TypingIndicator } from "./chat-message";
@@ -22,21 +22,18 @@ interface ChatPanelProps {
   currentPhase: Phase;
 }
 
-const phaseConfig: Record<Phase, { title: string; subtitle: string; mode: string }> = {
+const phaseConfig: Record<Phase, { title: string; subtitle: string }> = {
   ideation: {
     title: "Discover",
     subtitle: "Let's qualify your idea step by step",
-    mode: "Qualification Mode",
   },
   research: {
     title: "Validate",
     subtitle: "Finding evidence that this problem is real",
-    mode: "Analysis Mode",
   },
   solution: {
     title: "Solution",
     subtitle: "Design your product step by step",
-    mode: "Solution Design Mode",
   },
 };
 
@@ -48,6 +45,7 @@ export function ChatPanel({
 }: ChatPanelProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const config = phaseConfig[currentPhase];
+  const PhaseIcon = Icons[currentPhase];
   const [showResearch, setShowResearch] = useState(false);
 
   // Research v2 Plan Editor / Running state (replaces the legacy DeepResearch fork
@@ -186,8 +184,6 @@ export function ChatPanel({
       setShowResearch(true);
     }
   }, [currentPhase]);
-
-  const phaseMessages = messages.filter((m) => m.phase === currentPhase);
 
   // Extract qualification data from ideation messages for research
   const getQualificationData = () => {
@@ -349,31 +345,17 @@ export function ChatPanel({
   return (
     <div className="flex flex-col h-full bg-bg">
       {/* Header */}
-      <div className="px-6 py-4 border-b border-line/50 bg-bg">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-primary flex items-center justify-center">
-              <Icons.sparkles className="w-5 h-5 text-primary-foreground" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-semibold text-fg">{config.title}</span>
-                <div className="flex items-center gap-1.5">
-                  <div className="w-1.5 h-1.5 rounded-full bg-success animate-pulse" />
-                  <span className="text-xs text-fg-muted">Active</span>
-                </div>
-              </div>
-              <p className="text-xs text-fg-muted">{config.subtitle}</p>
-            </div>
+      <div className="px-6 py-3 border-b border-line/50 bg-bg">
+        <div className="flex items-center gap-3">
+          <div className="w-8 h-8 rounded-xl bg-primary flex items-center justify-center shrink-0">
+            <PhaseIcon className="w-4 h-4 text-primary-foreground" />
           </div>
-          
-          {/* Mode badge */}
-          <div className="px-3 py-1.5 rounded-full bg-primary-muted">
-            <span className="text-xs font-medium text-primary">{config.mode}</span>
+          <div>
+            <span className="text-lg font-semibold text-fg">{config.title}</span>
+            <p className="text-sm text-fg-secondary">{config.subtitle}</p>
           </div>
         </div>
-        
-        {/* Solution Progress Indicator */}
+
         {currentPhase === "solution" && (
           <div className="mt-3">
             <SolutionProgress 
@@ -386,21 +368,24 @@ export function ChatPanel({
 
       {/* Messages */}
       <div ref={scrollRef} className="flex-1 overflow-y-auto">
-        {/* Empty state */}
-        {phaseMessages.length === 0 && !showResearch && (
+        {/* Welcome card — shown before the first message arrives */}
+        {messages.length === 0 && !showResearch && (
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             className="p-6"
           >
             <div className="max-w-xl mx-auto">
-              <div className="bg-surface rounded-2xl border border-line p-6">
-                <div className="flex items-center gap-3 mb-4">
-                  <div className="w-8 h-8 rounded-lg bg-primary-muted flex items-center justify-center">
-                    <Icons.loading className="w-4 h-4 text-primary animate-spin" />
-                  </div>
-                  <span className="text-sm text-fg-secondary">Starting conversation...</span>
+              <div className="bg-surface rounded-2xl border border-line p-8 text-center">
+                <div className="w-12 h-12 rounded-2xl bg-primary-muted flex items-center justify-center mx-auto mb-4">
+                  <Icons.ideation className="w-6 h-6 text-primary" />
                 </div>
+                <h3 className="text-base font-semibold text-fg mb-2">
+                  {"Let\u2019s discover a problem worth solving"}
+                </h3>
+                <p className="text-sm text-fg-muted leading-relaxed max-w-sm mx-auto">
+                  Describe a problem you&apos;ve noticed or an idea you&apos;re curious about. I&apos;ll help you figure out if it&apos;s real.
+                </p>
               </div>
             </div>
           </motion.div>
@@ -584,14 +569,21 @@ export function ChatPanel({
           </div>
         )}
 
-        {/* Messages */}
+        {/* Messages — render all phases; insert transition cards at boundaries */}
         <AnimatePresence mode="popLayout">
-          {phaseMessages.map((message, index) => (
-            <ChatMessage
-              key={message.id}
-              message={message}
-              isLatest={index === phaseMessages.length - 1}
-            />
+          {messages.map((message, index) => (
+            <Fragment key={message.id}>
+              {index > 0 && message.phase !== messages[index - 1].phase && (
+                <PhaseTransitionCard
+                  fromPhase={messages[index - 1].phase}
+                  toPhase={message.phase}
+                />
+              )}
+              <ChatMessage
+                message={message}
+                isLatest={index === messages.length - 1}
+              />
+            </Fragment>
           ))}
         </AnimatePresence>
 
@@ -632,6 +624,57 @@ export function ChatPanel({
             : "Document your insights..."
         }
       />
+    </div>
+  );
+}
+
+/* ── Phase Transition Card ──────────────────────────────────────────── */
+
+const transitionSummary: Record<string, string> = {
+  "ideation→research": "Problem qualified — let\u2019s validate with real data.",
+  "research→solution": "Research complete — time to design your product.",
+};
+
+function PhaseTransitionCard({
+  fromPhase,
+  toPhase,
+}: {
+  fromPhase: Phase;
+  toPhase: Phase;
+}) {
+  const ToIcon = Icons[toPhase];
+  const summary =
+    transitionSummary[`${fromPhase}\u2192${toPhase}`] ??
+    "Moving to the next phase.";
+
+  return (
+    <div className="px-6 py-6">
+      <div className="max-w-xl mx-auto">
+        <div className="flex items-center gap-3 mb-3">
+          <div className="flex-1 h-px bg-line" />
+          <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-bg-secondary border border-line">
+            <Icons.check className="w-3.5 h-3.5 text-success" />
+            <span className="text-xs text-fg-muted">
+              {phaseConfig[fromPhase].title} complete
+            </span>
+          </div>
+          <div className="flex-1 h-px bg-line" />
+        </div>
+
+        <div className="bg-bg-secondary border border-line rounded-xl py-4 px-6">
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 rounded-lg bg-primary-muted flex items-center justify-center shrink-0">
+              <ToIcon className="w-4 h-4 text-primary" />
+            </div>
+            <div>
+              <p className="text-sm font-medium text-fg">
+                {phaseConfig[toPhase].title}
+              </p>
+              <p className="text-xs text-fg-muted mt-0.5">{summary}</p>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

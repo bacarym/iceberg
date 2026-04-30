@@ -21,10 +21,10 @@ interface DocumentPanelProps {
   onToggleCollapse?: () => void;
 }
 
-const phaseConfig: Record<Phase, { icon: typeof Icons.ideation; label: string }> = {
-  ideation: { icon: Icons.ideation, label: "Ideation" },
-  research: { icon: Icons.research, label: "Research" },
-  solution: { icon: Icons.solution, label: "Solution" },
+const phaseConfig: Record<Phase, { icon: typeof Icons.ideation; label: string; emptyHint: string }> = {
+  ideation: { icon: Icons.ideation, label: "Discover", emptyHint: "Your problem definition will appear here as you chat. Keep talking!" },
+  research: { icon: Icons.research, label: "Validate", emptyHint: "Research findings will populate here when your research completes." },
+  solution: { icon: Icons.solution, label: "Solution", emptyHint: "Your product spec is building here. Each level adds detail." },
 };
 
 export function DocumentPanel({
@@ -135,7 +135,7 @@ export function DocumentPanel({
               <Icons.document className="w-4 h-4 text-primary" />
             </div>
             <div>
-              <h2 className="font-semibold text-fg text-sm">Research Doc</h2>
+              <h2 className="font-semibold text-fg text-lg tracking-tight">Research Doc</h2>
               <p className="text-xs text-fg-muted">{formatDate(new Date(document.updatedAt))}</p>
             </div>
           </div>
@@ -202,16 +202,24 @@ export function DocumentPanel({
       <div className="flex-1 overflow-y-auto">
         {!hasContent ? (
           <div className="flex flex-col items-center justify-center h-full p-8 text-center">
-            <div className="w-14 h-14 rounded-2xl bg-bg-secondary flex items-center justify-center mb-4">
-              <Icons.document className="w-7 h-7 text-fg-muted" />
-            </div>
-            <h3 className="font-semibold text-fg mb-1">Empty document</h3>
-            <p className="text-sm text-fg-muted max-w-[220px]">
-              Start chatting to automatically fill your research document
-            </p>
+            {(() => {
+              const config = phaseConfig[currentPhase];
+              const PhaseIcon = config.icon;
+              return (
+                <>
+                  <div className="w-14 h-14 rounded-2xl bg-bg-secondary flex items-center justify-center mb-4">
+                    <PhaseIcon className="w-7 h-7 text-fg-muted" />
+                  </div>
+                  <h3 className="font-semibold text-fg mb-1">{config.label}</h3>
+                  <p className="text-sm text-fg-muted max-w-[240px]">
+                    {config.emptyHint}
+                  </p>
+                </>
+              );
+            })()}
           </div>
         ) : (
-          <div className="p-4 space-y-4">
+          <div className="p-4 space-y-1">
             {(["ideation", "research", "solution"] as Phase[]).map((phase) => {
               const sections = sectionsByPhase[phase] || [];
               const isCurrentPhase = phase === currentPhase;
@@ -222,7 +230,7 @@ export function DocumentPanel({
               const PhaseIcon = config.icon;
 
               return (
-                <div key={phase}>
+                <div key={phase} className="border-b border-line/50 pb-3 mb-3 last:border-0 last:pb-0 last:mb-0">
                   <div className="flex items-center gap-2 mb-2">
                     <div className={cn(
                       "w-6 h-6 rounded-lg flex items-center justify-center",
@@ -244,19 +252,30 @@ export function DocumentPanel({
                   </div>
 
                   <div className="space-y-2 ml-8">
-                    {sections.filter((s) => s.content.length > 0).map((section) => (
-                      <SectionCard
-                        key={section.id}
-                        section={section}
-                        isActive={activeSection === section.id}
-                        onClick={() => setActiveSection(activeSection === section.id ? null : section.id)}
-                      />
-                    ))}
+                    {sections.map((section) => {
+                      const hasContent = section.content.length > 0;
+                      if (!hasContent) {
+                        return (
+                          <div key={section.id} className="py-1.5 px-2 text-xs text-fg-muted/60 truncate">
+                            {section.title}
+                          </div>
+                        );
+                      }
+                      return (
+                        <SectionCard
+                          key={section.id}
+                          section={section}
+                          phase={phase}
+                          isActive={activeSection === section.id}
+                          onClick={() => setActiveSection(activeSection === section.id ? null : section.id)}
+                        />
+                      );
+                    })}
 
-                    {sections.every((s) => s.content.length === 0) && isCurrentPhase && (
-                      <div className="p-3 rounded-xl border border-dashed border-line text-center">
-                        <p className="text-xs text-fg-muted">Content will appear here</p>
-                      </div>
+                    {sections.length === 0 && isCurrentPhase && (
+                      <p className="text-xs text-fg-muted italic py-1">
+                        {config.emptyHint}
+                      </p>
                     )}
                   </div>
                 </div>
@@ -311,13 +330,16 @@ export function DocumentPanel({
 
 function SectionCard({
   section,
+  phase,
   isActive,
   onClick,
 }: {
   section: DocumentSection;
+  phase: Phase;
   isActive: boolean;
   onClick: () => void;
 }) {
+  const badge = phaseConfig[phase];
   return (
     <motion.div
       layout
@@ -329,9 +351,14 @@ function SectionCard({
       onClick={onClick}
     >
       <div className="p-3">
-        <div className="flex items-center justify-between">
-          <h4 className="font-medium text-sm text-fg">{section.title}</h4>
-          <motion.div animate={{ rotate: isActive ? 180 : 0 }} transition={{ duration: 0.2 }}>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <h4 className="text-base font-semibold text-fg truncate">{section.title}</h4>
+            <span className="shrink-0 text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-bg-secondary text-fg-muted">
+              {badge.label}
+            </span>
+          </div>
+          <motion.div animate={{ rotate: isActive ? 180 : 0 }} transition={{ duration: 0.2 }} className="shrink-0">
             <Icons.chevronDown className="w-4 h-4 text-fg-muted" />
           </motion.div>
         </div>

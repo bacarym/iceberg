@@ -14,6 +14,7 @@ interface ChatMessageProps {
 export function ChatMessage({ message }: ChatMessageProps) {
   const isUser = message.role === "user";
   const isAssistant = message.role === "assistant";
+  const isQuestion = isAssistant && message.content.trim().endsWith("?");
 
   return (
     <motion.div
@@ -34,7 +35,8 @@ export function ChatMessage({ message }: ChatMessageProps) {
           className={cn(
             "px-4 py-3 rounded-2xl",
             isUser && "bg-fg text-bg rounded-br-lg",
-            isAssistant && "bg-surface border border-line rounded-bl-lg"
+            isAssistant && !isQuestion && "bg-surface border border-line rounded-bl-lg",
+            isQuestion && "bg-primary/5 border border-primary/20 rounded-bl-lg"
           )}
         >
           <MessageContent content={message.content} isUser={isUser} />

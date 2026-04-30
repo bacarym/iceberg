@@ -4,6 +4,7 @@ import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Icons } from "@/components/ui/icons";
 import { cn } from "@/lib/utils";
+import { useProjectStore } from "@/store/project-store";
 
 interface Problem {
   problem: string;
@@ -27,6 +28,29 @@ interface ResearchSummaryProps {
   onViewFullReport: () => void;
 }
 
+function getSignalLevel(intensity: number) {
+  if (intensity >= 7)
+    return {
+      label: "Strong signal",
+      color: "text-success",
+      bg: "bg-success-muted",
+      border: "border-success/30",
+    };
+  if (intensity >= 5)
+    return {
+      label: "Moderate signal",
+      color: "text-warning",
+      bg: "bg-warning-muted",
+      border: "border-warning/30",
+    };
+  return {
+    label: "Weak signal — consider killing this idea",
+    color: "text-error",
+    bg: "bg-error-muted",
+    border: "border-error/30",
+  };
+}
+
 export function ResearchSummary({
   title,
   insights,
@@ -36,18 +60,23 @@ export function ResearchSummary({
   onViewFullReport,
 }: ResearchSummaryProps) {
   const [expandedIndex, setExpandedIndex] = useState<number | null>(null);
+  const setPhase = useProjectStore((s) => s.setPhase);
+
+  const topProblem = topProblems[0] ?? null;
+  const signal = topProblem ? getSignalLevel(topProblem.intensity) : null;
+  const totalMentions = topProblems.reduce((sum, p) => sum + p.mentions, 0);
 
   const getIntensityColor = (intensity: number) => {
-    if (intensity >= 8) return "bg-red-500";
-    if (intensity >= 6) return "bg-orange-500";
-    if (intensity >= 4) return "bg-yellow-500";
-    return "bg-green-500";
+    if (intensity >= 8) return "bg-error";
+    if (intensity >= 6) return "bg-warning";
+    if (intensity >= 4) return "bg-warning/60";
+    return "bg-success";
   };
 
   const getIntensityBg = (intensity: number) => {
-    if (intensity >= 8) return "bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800";
-    if (intensity >= 6) return "bg-orange-50 dark:bg-orange-900/20 border-orange-200 dark:border-orange-800";
-    return "bg-yellow-50 dark:bg-yellow-900/20 border-yellow-200 dark:border-yellow-800";
+    if (intensity >= 8) return "bg-error-muted border-error/20";
+    if (intensity >= 6) return "bg-warning-muted border-warning/20";
+    return "bg-warning-muted/50 border-warning/10";
   };
 
   const toggleExpand = (index: number) => {
@@ -58,27 +87,77 @@ export function ResearchSummary({
     <motion.div
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
-      className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl overflow-hidden shadow-sm"
+      className="bg-surface border border-line rounded-2xl overflow-hidden shadow-sm"
     >
+      {/* Go / No-Go Verdict */}
+      {topProblem && signal && (
+        <div className={cn("p-6 border-b border-line", signal.bg)}>
+          <div className="mb-3">
+            <div className="flex items-center gap-2 mb-2">
+              <Icons.target className="w-5 h-5 text-fg-secondary" />
+              <h3 className="font-semibold text-fg">Research Verdict</h3>
+            </div>
+            <span
+              className={cn(
+                "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border",
+                signal.color,
+                signal.bg,
+                signal.border,
+              )}
+            >
+              {topProblem.intensity}/10 — {signal.label}
+            </span>
+          </div>
+
+          <p className="text-sm text-fg-secondary mb-3">
+            {topProblems.length} problem
+            {topProblems.length !== 1 ? "s" : ""} found across{" "}
+            {stats.totalSources} sources. Top problem:{" "}
+            <span className="font-medium text-fg">{topProblem.problem}</span> at{" "}
+            {topProblem.intensity}/10.
+          </p>
+
+          {topProblem.quote && (
+            <blockquote className="text-sm text-fg-muted italic border-l-2 border-fg-muted/30 pl-3 mb-4">
+              &ldquo;{topProblem.quote}&rdquo;
+            </blockquote>
+          )}
+
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => setPhase("ideation")}
+              className="px-4 py-2 text-sm font-medium text-fg-secondary border border-line rounded-lg hover:bg-bg-secondary transition-colors"
+            >
+              Kill this idea
+            </button>
+            <button
+              onClick={() => onProblemClick(topProblem)}
+              className="px-4 py-2 text-sm font-medium bg-fg text-bg rounded-lg hover:bg-fg/90 transition-colors"
+            >
+              Pursue → Solution phase
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Header */}
-      <div className="p-4 bg-emerald-50 dark:bg-emerald-900/20 border-b border-emerald-200 dark:border-emerald-800">
+      <div className="p-4 bg-primary-light border-b border-line">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-emerald-500 flex items-center justify-center">
-              <Icons.check className="w-4 h-4 text-white" />
+            <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center">
+              <Icons.check className="w-4 h-4 text-primary-foreground" />
             </div>
             <div>
-              <h3 className="font-semibold text-emerald-900 dark:text-emerald-100">
-                Research Complete
-              </h3>
-              <p className="text-xs text-emerald-600 dark:text-emerald-400">
-                {stats.totalSources} sources • {stats.agentCount} agents • {Math.round(stats.totalTimeMs / 1000)}s
+              <h3 className="font-semibold text-fg">Research Complete</h3>
+              <p className="text-xs text-fg-secondary">
+                {stats.totalSources} sources • {stats.agentCount} agents •{" "}
+                {Math.round(stats.totalTimeMs / 1000)}s
               </p>
             </div>
           </div>
           <button
             onClick={onViewFullReport}
-            className="px-3 py-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-800/50 rounded-lg transition-colors flex items-center gap-1"
+            className="px-3 py-1.5 text-xs font-medium text-primary hover:bg-primary-muted rounded-lg transition-colors flex items-center gap-1"
           >
             <Icons.document className="w-3 h-3" />
             Full Report
@@ -87,14 +166,17 @@ export function ResearchSummary({
       </div>
 
       {/* Key Insights */}
-      <div className="p-4 border-b border-zinc-100 dark:border-zinc-800">
-        <h4 className="text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-2 flex items-center gap-2">
+      <div className="p-4 border-b border-line">
+        <h4 className="text-sm font-medium text-fg-secondary mb-2 flex items-center gap-2">
           <Icons.sparkles className="w-4 h-4 text-amber-500" />
           Key Insights
         </h4>
         <ul className="space-y-1">
           {insights.slice(0, 3).map((insight, i) => (
-            <li key={i} className="text-sm text-zinc-600 dark:text-zinc-400 flex items-start gap-2">
+            <li
+              key={i}
+              className="text-sm text-fg-muted flex items-start gap-2"
+            >
               <span className="text-amber-500 mt-1">•</span>
               <span>{insight}</span>
             </li>
@@ -104,70 +186,87 @@ export function ResearchSummary({
 
       {/* Top Problems */}
       <div className="p-4">
-        <h4 className="text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-3 flex items-center gap-2">
-          <Icons.zap className="w-4 h-4 text-red-500" />
+        <h4 className="text-sm font-medium text-fg-secondary mb-1 flex items-center gap-2">
+          <Icons.zap className="w-4 h-4 text-error" />
           Top 5 Problems
-          <span className="text-xs text-zinc-400 font-normal">(click to see solutions)</span>
+          <span className="text-xs text-fg-muted font-normal">
+            (click to see solutions)
+          </span>
         </h4>
-        
+
+        {/* Synthesis paragraph */}
+        {topProblem && (
+          <p className="text-sm text-fg-secondary italic mb-4">
+            Across {stats.totalSources} sources, {stats.agentCount} agents found{" "}
+            {totalMentions} data points. The strongest signal is{" "}
+            {topProblem.problem} ({topProblem.intensity}/10) with{" "}
+            {topProblem.mentions} mentions.
+          </p>
+        )}
+
         <div className="space-y-2">
           {topProblems.slice(0, 5).map((problem, index) => {
             const isExpanded = expandedIndex === index;
-            
+
             return (
               <motion.div
                 key={index}
                 layout
                 className={cn(
                   "rounded-xl border overflow-hidden transition-all",
-                  getIntensityBg(problem.intensity)
+                  getIntensityBg(problem.intensity),
                 )}
               >
                 {/* Problem Header - clickable */}
                 <button
                   onClick={() => toggleExpand(index)}
-                  className="w-full p-3 text-left hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+                  className="w-full p-3 text-left hover:bg-bg-secondary transition-colors"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-1">
-                        <span className="text-lg font-bold text-zinc-400">#{index + 1}</span>
-                        <span className="font-medium text-sm text-zinc-900 dark:text-zinc-100">
+                        <span className="text-lg font-bold text-fg-muted">
+                          #{index + 1}
+                        </span>
+                        <span className="font-medium text-sm text-fg">
                           {problem.problem}
                         </span>
                       </div>
-                      
+
                       {/* Intensity bar */}
                       <div className="flex items-center gap-2 mb-1">
-                        <div className="flex-1 h-2 bg-zinc-200 dark:bg-zinc-700 rounded-full overflow-hidden">
+                        <div className="flex-1 h-2 bg-bg-secondary rounded-full overflow-hidden">
                           <div
-                            className={cn("h-full rounded-full transition-all", getIntensityColor(problem.intensity))}
+                            className={cn(
+                              "h-full rounded-full transition-all",
+                              getIntensityColor(problem.intensity),
+                            )}
                             style={{ width: `${problem.intensity * 10}%` }}
                           />
                         </div>
-                        <span className="text-xs font-semibold text-zinc-600 dark:text-zinc-400 w-12">
+                        <span className="text-xs font-semibold text-fg-muted w-12">
                           {problem.intensity}/10
                         </span>
                       </div>
-                      
+
                       {/* Quote preview - only when collapsed */}
                       {!isExpanded && problem.quote && (
-                        <p className="text-xs text-zinc-500 dark:text-zinc-500 italic truncate">
-                          "{problem.quote}"
+                        <p className="text-xs text-fg-muted italic truncate">
+                          &ldquo;{problem.quote}&rdquo;
                         </p>
                       )}
                     </div>
-                    
+
                     {/* Mentions badge & arrow */}
                     <div className="flex flex-col items-end gap-1">
-                      <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                      <span className="text-xs font-medium text-fg-muted">
                         {problem.mentions} mentions
                       </span>
                       <motion.div
                         animate={{ rotate: isExpanded ? 90 : 0 }}
                         transition={{ duration: 0.2 }}
                       >
-                        <Icons.arrowRight className="w-4 h-4 text-zinc-400" />
+                        <Icons.arrowRight className="w-4 h-4 text-fg-muted" />
                       </motion.div>
                     </div>
                   </div>
@@ -183,35 +282,38 @@ export function ResearchSummary({
                       transition={{ duration: 0.2 }}
                       className="overflow-hidden"
                     >
-                      <div className="px-3 pb-3 pt-0 border-t border-black/10 dark:border-white/10">
+                      <div className="px-3 pb-3 pt-0 border-t border-line/50">
                         {/* Quote */}
                         {problem.quote && (
-                          <div className="mt-3 p-2 bg-white/50 dark:bg-black/20 rounded-lg">
-                            <p className="text-xs text-zinc-600 dark:text-zinc-400 italic">
-                              "{problem.quote}"
+                          <div className="mt-3 p-2 bg-surface/50 rounded-lg">
+                            <p className="text-xs text-fg-muted italic">
+                              &ldquo;{problem.quote}&rdquo;
                             </p>
                           </div>
                         )}
 
                         {/* Evidence */}
-                        <p className="mt-2 text-xs text-zinc-600 dark:text-zinc-400">
-                          <span className="font-medium">Evidence:</span> {problem.evidence}
+                        <p className="mt-2 text-xs text-fg-muted">
+                          <span className="font-medium">Evidence:</span>{" "}
+                          {problem.evidence}
                         </p>
 
                         {/* Solutions */}
                         {problem.solutions && problem.solutions.length > 0 && (
                           <div className="mt-3">
-                            <h5 className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 mb-2 flex items-center gap-1">
+                            <h5 className="text-xs font-semibold text-primary mb-2 flex items-center gap-1">
                               <Icons.sparkles className="w-3 h-3" />
                               Actionable Solutions
                             </h5>
                             <ul className="space-y-1.5">
                               {problem.solutions.map((solution, sIdx) => (
-                                <li 
-                                  key={sIdx} 
-                                  className="text-xs text-zinc-700 dark:text-zinc-300 flex items-start gap-2 p-2 bg-emerald-50 dark:bg-emerald-900/20 rounded-lg"
+                                <li
+                                  key={sIdx}
+                                  className="text-xs text-fg-secondary flex items-start gap-2 p-2 bg-primary-light rounded-lg"
                                 >
-                                  <span className="text-emerald-600 dark:text-emerald-400 font-bold">→</span>
+                                  <span className="text-primary font-bold">
+                                    →
+                                  </span>
                                   <span>{solution}</span>
                                 </li>
                               ))}
@@ -222,7 +324,7 @@ export function ResearchSummary({
                         {/* Action button */}
                         <button
                           onClick={() => onProblemClick(problem)}
-                          className="mt-3 w-full py-2 px-3 bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 rounded-lg text-xs font-medium hover:bg-zinc-800 dark:hover:bg-zinc-100 transition-colors flex items-center justify-center gap-2"
+                          className="mt-3 w-full py-2 px-3 bg-fg text-bg rounded-lg text-xs font-medium hover:bg-fg/90 transition-colors flex items-center justify-center gap-2"
                         >
                           <Icons.zap className="w-3 h-3" />
                           Explore this problem
@@ -238,8 +340,8 @@ export function ResearchSummary({
       </div>
 
       {/* Footer */}
-      <div className="px-4 py-3 bg-zinc-50 dark:bg-zinc-800/50 border-t border-zinc-100 dark:border-zinc-800">
-        <p className="text-xs text-zinc-500 dark:text-zinc-400 text-center">
+      <div className="px-4 py-3 bg-bg-secondary border-t border-line">
+        <p className="text-xs text-fg-muted text-center">
           💡 Click a problem to start ideation on that specific pain point
         </p>
       </div>

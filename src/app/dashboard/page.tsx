@@ -103,27 +103,7 @@ export default function DashboardPage() {
               </span>
             )}
           </Link>
-          <Link href="/dashboard" className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-fg-secondary hover:bg-bg-secondary hover:text-fg transition-all">
-            <Icons.settings className="w-5 h-5" />
-            <span>Settings</span>
-          </Link>
         </nav>
-
-        {/* User */}
-        <div className="border-t border-line pt-4 mt-4">
-          <div className="flex items-center gap-3 px-2">
-            <div className="w-9 h-9 rounded-full bg-primary-muted flex items-center justify-center">
-              <Icons.user className="w-5 h-5 text-primary" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <p className="text-sm font-medium text-fg truncate">User</p>
-              <p className="text-xs text-fg-muted truncate">Free plan</p>
-            </div>
-            <button className="p-1.5 rounded-lg hover:bg-bg-secondary text-fg-muted hover:text-fg transition-colors">
-              <Icons.logout className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
       </aside>
 
       {/* Main content */}
@@ -132,7 +112,7 @@ export default function DashboardPage() {
         <header className="sticky top-0 z-10 bg-bg/80 backdrop-blur-xl border-b border-line/50">
           <div className="px-8 h-16 flex items-center justify-between">
             <div>
-              <h1 className="text-xl font-semibold text-fg">Projects</h1>
+              <h1 className="text-2xl font-bold text-fg tracking-tight">Projects</h1>
               <p className="text-sm text-fg-muted">
                 {projects.length === 0 
                   ? "Start exploring problems worth solving" 
@@ -162,7 +142,7 @@ export default function DashboardPage() {
               <div className="w-20 h-20 rounded-3xl bg-bg-secondary flex items-center justify-center mx-auto mb-6">
                 <Icons.search className="w-10 h-10 text-fg-muted" />
               </div>
-              <h2 className="text-xl font-semibold text-fg mb-2">No explorations yet</h2>
+              <h2 className="text-xl font-semibold text-fg mb-2 tracking-tight">No explorations yet</h2>
               <p className="text-fg-secondary mb-8 max-w-md mx-auto">
                 Start by exploring a problem you&apos;re curious about. We&apos;ll help you validate if it&apos;s worth solving.
               </p>
@@ -244,7 +224,7 @@ export default function DashboardPage() {
                         e.preventDefault();
                         setShowDeleteModal(project.id);
                       }}
-                      className="absolute top-3 right-3 p-1.5 rounded-lg bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 opacity-0 group-hover:opacity-100 hover:bg-red-50 dark:hover:bg-red-900/30 hover:border-red-300 dark:hover:border-red-700 hover:text-red-500 transition-all z-10"
+                      className="absolute top-3 right-3 p-1.5 rounded-lg bg-surface border border-line opacity-0 group-hover:opacity-100 hover:bg-error-muted hover:border-error/30 hover:text-error transition-all z-10"
                     >
                       <Icons.close className="w-3.5 h-3.5" />
                     </button>
