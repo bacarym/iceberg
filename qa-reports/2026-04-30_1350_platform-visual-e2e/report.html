@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QA Report — Iceberg Visual E2E</title>
+<style>
+:root {
+  --bg: #ffffff; --surface: #fafbfc; --surface-2: #f3f4f6;
+  --border: #e5e7eb; --text: #111827; --muted: #6b7280;
+  --p0: #dc2626; --p1: #ea580c; --p2: #2563eb; --p3: #6b7280;
+  --pass: #059669; --fail: #dc2626;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1115; --surface: #1a1d24; --surface-2: #232730;
+    --border: #2d323d; --text: #e7e9ee; --muted: #9ba1ad;
+    --p0: #ef4444; --p1: #f59e0b; --p2: #3b82f6; --p3: #9ca3af;
+    --pass: #10b981; --fail: #ef4444;
+  }
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--text); line-height: 1.55; -webkit-font-smoothing: antialiased; padding: 2.5rem 1.5rem; }
+.container { max-width: 1080px; margin: 0 auto; }
+header { border-bottom: 1px solid var(--border); padding-bottom: 1.5rem; margin-bottom: 2rem; }
+h1 { font-size: 1.75rem; font-weight: 600; letter-spacing: -0.02em; margin-bottom: 0.5rem; }
+.meta { color: var(--muted); font-size: 0.875rem; display: flex; flex-wrap: wrap; gap: 0.5rem 1.75rem; }
+.summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 0.75rem; margin-bottom: 2.5rem; }
+.stat { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.125rem; }
+.stat-label { font-size: 0.7rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.stat-value { font-size: 1.875rem; font-weight: 600; margin-top: 0.25rem; letter-spacing: -0.02em; }
+.stat-value.pass { color: var(--pass); }
+.stat-value.fail { color: var(--fail); }
+section + section { margin-top: 2.5rem; }
+h2 { font-size: 1.125rem; font-weight: 600; margin-bottom: 1rem; letter-spacing: -0.01em; }
+figure { margin: 0.75rem 0 1rem 0; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--surface-2); }
+figure img { display: block; width: 100%; height: auto; }
+figcaption { padding: 0.5rem 0.75rem; font-size: 0.75rem; color: var(--muted); border-top: 1px solid var(--border); background: var(--bg); font-family: ui-monospace, Menlo, monospace; }
+details { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; margin-bottom: 1rem; }
+details summary { padding: 0.875rem 1.125rem; cursor: pointer; font-weight: 500; color: var(--text); list-style: none; user-select: none; }
+details summary::-webkit-details-marker { display: none; }
+details summary::before { content: "▸"; display: inline-block; margin-right: 0.5rem; color: var(--muted); transition: transform 0.15s; }
+details[open] summary::before { transform: rotate(90deg); }
+.test-card { background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--pass); border-radius: 8px; padding: 1.25rem 1.5rem; margin-bottom: 1rem; }
+.test-card h3 { font-size: 1rem; font-weight: 600; margin-bottom: 0.5rem; }
+.test-card .checklist { font-size: 0.875rem; color: var(--text); }
+.test-card .checklist li { margin: 0.2rem 0; }
+.empty { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; color: var(--muted); font-size: 0.9rem; }
+.oos { padding-left: 1.25rem; color: var(--muted); }
+.oos em { color: var(--muted); }
+footer { border-top: 1px solid var(--border); padding-top: 1.5rem; margin-top: 3rem; color: var(--muted); font-size: 0.8125rem; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; }
+</style>
+</head>
+<body>
+<div class="container">
+
+<header>
+  <h1>QA Report — Iceberg Visual E2E</h1>
+  <div class="meta">
+    <div><strong>Scope</strong> · Visual verification of dashboard (empty + modal) + app shell (3 panels: sidebar, chat, document)</div>
+    <div><strong>Reference</strong> · Internal consistency (no Figma). Post-commit ecd7504 (landing/login removed) + welcome route fix</div>
+    <div><strong>Date</strong> · 2026-04-30 13:50</div>
+  </div>
+</header>
+
+<section class="summary">
+  <div class="stat"><div class="stat-label">Tests run</div><div class="stat-value">5</div></div>
+  <div class="stat"><div class="stat-label">Passed</div><div class="stat-value pass">5</div></div>
+  <div class="stat"><div class="stat-label">Failed</div><div class="stat-value fail">0</div></div>
+  <div class="stat"><div class="stat-label">Bugs detected</div><div class="stat-value">0</div></div>
+</section>
+
+<section>
+  <h2>Bugs detected (0)</h2>
+  <div class="empty">No bugs detected. All 7-point visual checklist items passed across all 5 screenshots.</div>
+</section>
+
+<section>
+  <h2>Visual test results (5)</h2>
+
+  <article class="test-card">
+    <h3>V1 — Dashboard empty (after redirect from /)</h3>
+    <figure>
+      <img src="screenshots/V1-dashboard-empty.png" alt="Dashboard empty state">
+      <figcaption>screenshots/V1-dashboard-empty.png</figcaption>
+    </figure>
+    <ul class="checklist">
+      <li>1. Polices: OK — sans-serif cohérent partout</li>
+      <li>2. Chevauchement: OK — aucun</li>
+      <li>3. Debordement: OK — texte contenu</li>
+      <li>4. Alignement: OK — empty state centré, sidebar alignée, header aligné</li>
+      <li>5. Contenu: OK — "No explorations yet" = bon empty state</li>
+      <li>6. Espacement: OK — sidebar, header, contenu bien séparés</li>
+      <li>7. Images/assets: OK — toutes icônes chargées</li>
+    </ul>
+    <p><strong>VERDICT: PASS (7/7)</strong></p>
+  </article>
+
+  <article class="test-card">
+    <h3>V2 — Dashboard: New Exploration modal</h3>
+    <figure>
+      <img src="screenshots/V2-dashboard-create-modal.png" alt="New Exploration modal">
+      <figcaption>screenshots/V2-dashboard-create-modal.png</figcaption>
+    </figure>
+    <ul class="checklist">
+      <li>1. Polices: OK — titres et labels en sans-serif propre</li>
+      <li>2. Chevauchement: OK — modal sur backdrop grisé, pas de chevauchement</li>
+      <li>3. Debordement: OK — texte input contenu</li>
+      <li>4. Alignement: OK — modal centrée, boutons alignés côte à côte</li>
+      <li>5. Contenu: OK — "Fitness Trackers for Seniors" visible dans l'input</li>
+      <li>6. Espacement: OK — label → input → boutons bien espacés</li>
+      <li>7. Images/assets: OK — icône X de fermeture visible</li>
+    </ul>
+    <p><strong>VERDICT: PASS (7/7)</strong></p>
+  </article>
+
+  <article class="test-card">
+    <h3>V3 — App shell (3 panels: sidebar + chat + document)</h3>
+    <figure>
+      <img src="screenshots/V3-app-shell.png" alt="App shell 3 panels">
+      <figcaption>screenshots/V3-app-shell.png</figcaption>
+    </figure>
+    <ul class="checklist">
+      <li>1. Polices: OK — toutes les zones de texte en sans-serif cohérent</li>
+      <li>2. Chevauchement: OK — les 3 panels ne se chevauchent pas</li>
+      <li>3. Debordement: OK — "Project qa_warmu" tronqué dans la sidebar (overflow:hidden attendu)</li>
+      <li>4. Alignement: OK — 3 colonnes proprement délimitées</li>
+      <li>5. Contenu: OK — welcome message LLM contextuel + "Empty document" côté droit</li>
+      <li>6. Espacement: OK — aucun gap anormal entre sections</li>
+      <li>7. Images/assets: OK — toutes icônes chargées (Iceberg, phases, document, send)</li>
+    </ul>
+    <p><strong>VERDICT: PASS (7/7)</strong></p>
+  </article>
+
+  <article class="test-card">
+    <h3>V4 — Chat panel with user input typed</h3>
+    <figure>
+      <img src="screenshots/V4-chat-with-message.png" alt="Chat with user input">
+      <figcaption>screenshots/V4-chat-with-message.png</figcaption>
+    </figure>
+    <ul class="checklist">
+      <li>1. Polices: OK — input text en sans-serif cohérent</li>
+      <li>2. Chevauchement: OK — input ne chevauche pas la bulle IA</li>
+      <li>3. Debordement: OK — texte tient dans l'input</li>
+      <li>4. Alignement: OK — input centré, bouton send aligné à droite</li>
+      <li>5. Contenu: OK — "Seniors struggle with small UIs" visible, hint "Enter to send" présent</li>
+      <li>6. Espacement: OK — bulle IA → espace → input en bas</li>
+      <li>7. Images/assets: OK — icône send (flèche verte) chargée</li>
+    </ul>
+    <p><strong>VERDICT: PASS (7/7)</strong></p>
+    <p><em>Note: LLM response not captured (dev-browser 30s timeout). Initial state + input interaction verified.</em></p>
+  </article>
+
+  <article class="test-card">
+    <h3>V5 — Document panel (zoomed)</h3>
+    <figure>
+      <img src="screenshots/V5-document-panel.png" alt="Document panel zoomed">
+      <figcaption>screenshots/V5-document-panel.png</figcaption>
+    </figure>
+    <ul class="checklist">
+      <li>1. Polices: OK — "Research Doc", dates, body text en sans-serif</li>
+      <li>2. Chevauchement: OK — chat bulle clippée proprement à la bordure gauche</li>
+      <li>3. Debordement: OK — "Start chatting to automatically fill your research document" wrap proprement</li>
+      <li>4. Alignement: OK — icône + titre centrés, boutons Copy/Export alignés en bas</li>
+      <li>5. Contenu: OK — "Empty document" = bon empty state, date "Apr 30, 2026" correcte</li>
+      <li>6. Espacement: OK — header, contenu, footer bien séparés</li>
+      <li>7. Images/assets: OK — icône document, download, fullscreen, copy, export toutes chargées</li>
+    </ul>
+    <p><strong>VERDICT: PASS (7/7)</strong></p>
+  </article>
+</section>
+
+<section>
+  <h2>Out of scope</h2>
+  <ul class="oos">
+    <li>API contract tests (rerun-agent, add-agent, flow LLM) — <em>already covered this morning (19/19 PASS in previous QA run)</em></li>
+    <li>Cross-browser / multi-viewport — <em>not requested, no responsive change in scope</em></li>
+    <li>Unit tests (208) — <em>already green at commit ecd7504</em></li>
+    <li>LLM response rendering in chat — <em>dev-browser 30s timeout prevents waiting for Gemini response; initial state + input interaction verified instead</em></li>
+  </ul>
+</section>
+
+<footer>
+  <span>Generated by qa-agent</span>
+  <span>2026-04-30 13:50</span>
+</footer>
+
+</div>
+</body>
+</html>

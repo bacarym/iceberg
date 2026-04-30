@@ -1,37 +1,17 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
+import { callGemini } from "@/lib/gemini-client";
 
-const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
-
-async function callGemini(prompt: string): Promise<string> {
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${GEMINI_API_KEY}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.7,
-          maxOutputTokens: 2000,
-        },
-      }),
-    }
-  );
-
-  const data = await response.json();
-  return data.candidates?.[0]?.content?.parts?.[0]?.text || "";
-}
-
-export async function POST(request: NextRequest) {
+export async function POST(request: Request) {
   try {
-    const { researchReport, selectedProblem } = await request.json();
-
-    if (!GEMINI_API_KEY) {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
       return NextResponse.json(
         { error: "API key not configured" },
         { status: 500 }
       );
     }
+
+    const { researchReport, selectedProblem } = await request.json();
 
     const prompt = `You are an expert product design coach starting a solution design session with a founder.
 
@@ -103,7 +83,13 @@ The alternative would be [other option], but [why you lean away from it based on
 
 Now generate the message for this specific research context:`;
 
-    const message = await callGemini(prompt);
+    const message = await callGemini({
+      apiKey,
+      prompt,
+      temperature: 0.7,
+      maxOutputTokens: 2000,
+      responseMimeType: "text/plain",
+    });
 
     if (!message) {
       return NextResponse.json(

@@ -30,7 +30,14 @@ async function getJSON(path, init) {
   const text = await res.text();
   let json = null;
   try { json = JSON.parse(text); } catch { /* not json */ }
-  return { status: res.status, text, json };
+  return { status: res.status, text, json, headers: res.headers };
+}
+
+async function getRaw(path, init = {}) {
+  // For redirect-aware checks: do not auto-follow.
+  const res = await fetch(`${BASE}${path}`, { redirect: "manual", ...init });
+  const text = await res.text();
+  return { status: res.status, text, location: res.headers.get("location") };
 }
 
 async function seedRun(run) {
@@ -57,16 +64,39 @@ function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 async function runLane1() {
   log("\n=== LANE 1 — Smoke serveur + API contract ===\n");
 
-  // Test 1-3: GET pages
-  for (const [i, path] of [["1", "/"], ["2", "/dashboard"], ["3", "/login"]]) {
+  // T1: GET / → 307 redirect to /dashboard (no more landing)
+  {
     const t0 = Date.now();
-    const { status, text } = await getJSON(path);
+    const r = await getRaw("/");
     const dur = Date.now() - t0;
-    if (status === 200 && text.length > 100) {
-      record(`T${i}`, `GET ${path}`, "PASS", `${status} in ${dur}ms (${text.length}B)`);
-    } else {
-      record(`T${i}`, `GET ${path}`, "FAIL", `got ${status}, body ${text.length}B`);
-    }
+    const ok = (r.status === 307 || r.status === 308) && (r.location === "/dashboard" || r.location === `${BASE}/dashboard`);
+    if (ok) record("T1", "GET / → redirect /dashboard", "PASS", `${r.status} → ${r.location} in ${dur}ms`);
+    else record("T1", "GET / → redirect /dashboard", "FAIL", `status=${r.status} location=${r.location}`);
+  }
+
+  // T2: GET /login → 404 (route deleted)
+  {
+    const r = await getRaw("/login");
+    if (r.status === 404) record("T2", "GET /login → 404", "PASS", "404");
+    else record("T2", "GET /login → 404", "FAIL", `got ${r.status}, body ${r.text.length}B`);
+  }
+
+  // T3: GET /dashboard → 200 + HTML body
+  {
+    const t0 = Date.now();
+    const { status, text } = await getJSON("/dashboard");
+    const dur = Date.now() - t0;
+    if (status === 200 && text.length > 100) record("T3", "GET /dashboard", "PASS", `${status} in ${dur}ms (${text.length}B)`);
+    else record("T3", "GET /dashboard", "FAIL", `got ${status}, body ${text.length}B`);
+  }
+
+  // T4: GET /app/{fakeId} → 200 (project page is client-rendered, doesn't validate id server-side)
+  {
+    const t0 = Date.now();
+    const { status, text } = await getJSON("/app/qa_fake_id_zzz");
+    const dur = Date.now() - t0;
+    if (status === 200 && text.length > 100) record("T4", "GET /app/{fakeId}", "PASS", `${status} in ${dur}ms (${text.length}B)`);
+    else record("T4", "GET /app/{fakeId}", "FAIL", `got ${status}, body ${text.length}B`);
   }
 
   const seededIds = [];
@@ -78,8 +108,8 @@ async function runLane1() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "start", runId: "does_not_exist_xyz" }),
     });
-    if (r.status === 404) record("T4", "POST start {runId inexistant}", "PASS", "404");
-    else record("T4", "POST start {runId inexistant}", "FAIL", `got ${r.status}: ${r.text}`);
+    if (r.status === 404) record("T5", "POST start {runId inexistant}", "PASS", "404");
+    else record("T5", "POST start {runId inexistant}", "FAIL", `got ${r.status}: ${r.text}`);
   }
 
   // Seed a "done" run for rerun-agent / add-agent success tests
@@ -124,8 +154,8 @@ async function runLane1() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "rerun-agent", runId: doneRunId, agentId: "ghost_agent" }),
     });
-    if (r.status === 404) record("T5", "rerun-agent {agentId inexistant}", "PASS", "404");
-    else record("T5", "rerun-agent {agentId inexistant}", "FAIL", `got ${r.status}: ${r.text}`);
+    if (r.status === 404) record("T6", "rerun-agent {agentId inexistant}", "PASS", "404");
+    else record("T6", "rerun-agent {agentId inexistant}", "FAIL", `got ${r.status}: ${r.text}`);
   }
 
   // Seed a "running" run for 409 test
@@ -161,8 +191,8 @@ async function runLane1() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "rerun-agent", runId: runningRunId, agentId: "agent_b" }),
     });
-    if (r.status === 409) record("T6", "rerun-agent on status=running", "PASS", "409");
-    else record("T6", "rerun-agent on status=running", "FAIL", `got ${r.status}: ${r.text}`);
+    if (r.status === 409) record("T7", "rerun-agent on status=running", "PASS", "409");
+    else record("T7", "rerun-agent on status=running", "FAIL", `got ${r.status}: ${r.text}`);
   }
 
   // Test 7: rerun-agent success → 200 + immediate reset of target agent to pending (before microtask)
@@ -173,7 +203,7 @@ async function runLane1() {
       body: JSON.stringify({ action: "rerun-agent", runId: doneRunId, agentId: "agent_a", mode: "keep-previous" }),
     });
     if (r.status !== 200) {
-      record("T7", "rerun-agent success (keep-previous)", "FAIL", `got ${r.status}: ${r.text}`);
+      record("T8", "rerun-agent success (keep-previous)", "FAIL", `got ${r.status}: ${r.text}`);
     } else {
       // Read the persisted run — should have archivedAgents populated + status != "done"
       await sleep(50); // tiny wait for file write
@@ -182,12 +212,12 @@ async function runLane1() {
         const archiveOK = Array.isArray(run.archivedAgents) && run.archivedAgents.length >= 1 && run.archivedAgents[0].id === "agent_a";
         const statusOK = run.status === "running";
         if (archiveOK && statusOK) {
-          record("T7", "rerun-agent success (keep-previous)", "PASS", `200, archive=1, status=running`);
+          record("T8", "rerun-agent success (keep-previous)", "PASS", `200, archive=1, status=running`);
         } else {
-          record("T7", "rerun-agent success (keep-previous)", "FAIL", `archive=${run.archivedAgents?.length ?? 0}, status=${run.status}`);
+          record("T8", "rerun-agent success (keep-previous)", "FAIL", `archive=${run.archivedAgents?.length ?? 0}, status=${run.status}`);
         }
       } catch (e) {
-        record("T7", "rerun-agent success (keep-previous)", "FAIL", `read run failed: ${e.message}`);
+        record("T8", "rerun-agent success (keep-previous)", "FAIL", `read run failed: ${e.message}`);
       }
     }
   }
@@ -242,8 +272,8 @@ async function runLane1() {
         },
       }),
     });
-    if (r.status === 409) record("T8", "add-agent {id dupliqué}", "PASS", "409");
-    else record("T8", "add-agent {id dupliqué}", "FAIL", `got ${r.status}: ${r.text}`);
+    if (r.status === 409) record("T9", "add-agent {id dupliqué}", "PASS", "409");
+    else record("T9", "add-agent {id dupliqué}", "FAIL", `got ${r.status}: ${r.text}`);
   }
 
   // Test 9: add-agent success → 200 + agent appended
@@ -268,20 +298,37 @@ async function runLane1() {
       }),
     });
     if (r.status !== 200) {
-      record("T9", "add-agent {new}", "FAIL", `got ${r.status}: ${r.text}`);
+      record("T10", "add-agent {new}", "FAIL", `got ${r.status}: ${r.text}`);
     } else {
       await sleep(50);
       try {
         const run = await readRunFile(doneRunId2);
         const added = run.agents.find((a) => a.id === "agent_new_zzz");
         if (added && run.status === "running") {
-          record("T9", "add-agent {new}", "PASS", `200, agent appended, status=running`);
+          record("T10", "add-agent {new}", "PASS", `200, agent appended, status=running`);
         } else {
-          record("T9", "add-agent {new}", "FAIL", `added=${!!added}, status=${run.status}`);
+          record("T10", "add-agent {new}", "FAIL", `added=${!!added}, status=${run.status}`);
         }
       } catch (e) {
-        record("T9", "add-agent {new}", "FAIL", `read run failed: ${e.message}`);
+        record("T10", "add-agent {new}", "FAIL", `read run failed: ${e.message}`);
       }
+    }
+  }
+
+  // T12: POST /api/solution/welcome — endpoint not covered in previous runs
+  {
+    const r = await getJSON("/api/solution/welcome", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        projectName: "QA Welcome Test",
+        topic: "fitness trackers for seniors",
+      }),
+    });
+    if (r.status === 200 && (r.json?.message?.length ?? 0) > 20) {
+      record("T12", "POST /api/solution/welcome", "PASS", `${r.json.message.length} chars`);
+    } else {
+      record("T12", "POST /api/solution/welcome", "FAIL", `${r.status}: ${r.text.slice(0, 200)}`);
     }
   }
 
@@ -306,10 +353,10 @@ async function runLane2() {
     body: JSON.stringify({ messages: [], topic }),
   });
   if (welcome.status !== 200 || !welcome.json?.message) {
-    record("T10.1", "welcome chat", "FAIL", `${welcome.status}: ${welcome.text.slice(0, 200)}`);
+    record("T11.1", "welcome chat", "FAIL", `${welcome.status}: ${welcome.text.slice(0, 200)}`);
     return;
   }
-  record("T10.1", "welcome chat", "PASS", `${welcome.json.message.length} chars`);
+  record("T11.1", "welcome chat", "PASS", `${welcome.json.message.length} chars`);
 
   // Step 2: user ideation message
   log("[step 2/8] POST /api/chat (ideation)...");
@@ -326,10 +373,10 @@ async function runLane2() {
     }),
   });
   if (ideation.status !== 200 || !ideation.json?.message) {
-    record("T10.2", "chat ideation", "FAIL", `${ideation.status}: ${ideation.text.slice(0, 200)}`);
+    record("T11.2", "chat ideation", "FAIL", `${ideation.status}: ${ideation.text.slice(0, 200)}`);
     return;
   }
-  record("T10.2", "chat ideation", "PASS", `${ideation.json.message.length} chars`);
+  record("T11.2", "chat ideation", "PASS", `${ideation.json.message.length} chars`);
 
   // Step 3: POST /api/research/plan → draft run
   log("[step 3/8] POST /api/research/plan...");
@@ -343,11 +390,11 @@ async function runLane2() {
     }),
   });
   if (plan.status !== 200 || !plan.json?.run || !Array.isArray(plan.json.run.agents)) {
-    record("T10.3", "research plan", "FAIL", `${plan.status}: ${plan.text.slice(0, 200)}`);
+    record("T11.3", "research plan", "FAIL", `${plan.status}: ${plan.text.slice(0, 200)}`);
     return;
   }
   const planned = plan.json.run;
-  record("T10.3", "research plan", "PASS", `${planned.agents.length} agents, estUSD=${planned.estimatedCostUsd}`);
+  record("T11.3", "research plan", "PASS", `${planned.agents.length} agents, estUSD=${planned.estimatedCostUsd}`);
 
   // Step 4: start the run
   log("[step 4/8] POST /api/research/run {start}...");
@@ -357,10 +404,10 @@ async function runLane2() {
     body: JSON.stringify({ action: "start", runId: planned.id, payload: { run: planned } }),
   });
   if (startR.status !== 200 || !startR.json?.accepted) {
-    record("T10.4", "research start", "FAIL", `${startR.status}: ${startR.text.slice(0, 200)}`);
+    record("T11.4", "research start", "FAIL", `${startR.status}: ${startR.text.slice(0, 200)}`);
     return;
   }
-  record("T10.4", "research start", "PASS", `accepted ${planned.id}`);
+  record("T11.4", "research start", "PASS", `accepted ${planned.id}`);
 
   // Step 5: poll until terminal
   log("[step 5/8] polling /api/research/run/[runId]...");
@@ -370,7 +417,7 @@ async function runLane2() {
     const pr = await getJSON(`/api/research/run/${planned.id}`);
     // Route returns the run object directly (not wrapped).
     if (pr.status !== 200 || !pr.json?.id) {
-      record("T10.5", "research polling", "FAIL", `${pr.status}: ${pr.text.slice(0, 200)}`);
+      record("T11.5", "research polling", "FAIL", `${pr.status}: ${pr.text.slice(0, 200)}`);
       return;
     }
     const r = pr.json;
@@ -381,15 +428,15 @@ async function runLane2() {
     await sleep(3000);
   }
   if (!finalRun) {
-    record("T10.5", "research polling", "FAIL", `timeout after 120s`);
+    record("T11.5", "research polling", "FAIL", `timeout after 120s`);
     return;
   }
   const doneCount = finalRun.agents.filter((a) => a.status === "done").length;
   if (finalRun.status === "failed" || doneCount === 0) {
-    record("T10.5", "research polling", "FAIL", `status=${finalRun.status} doneCount=${doneCount}`);
+    record("T11.5", "research polling", "FAIL", `status=${finalRun.status} doneCount=${doneCount}`);
     return;
   }
-  record("T10.5", "research polling", "PASS", `status=${finalRun.status} doneCount=${doneCount}/${finalRun.agents.length} in ${Math.round((Date.now() - t0) / 1000)}s`);
+  record("T11.5", "research polling", "PASS", `status=${finalRun.status} doneCount=${doneCount}/${finalRun.agents.length} in ${Math.round((Date.now() - t0) / 1000)}s`);
 
   // Step 6: solution analyze (first user message in solution phase)
   log("[step 6/8] POST /api/solution/analyze...");
@@ -416,10 +463,10 @@ async function runLane2() {
     }),
   });
   if (analyze.status !== 200 || !analyze.json?.message) {
-    record("T10.6", "solution analyze", "FAIL", `${analyze.status}: ${analyze.text.slice(0, 200)}`);
+    record("T11.6", "solution analyze", "FAIL", `${analyze.status}: ${analyze.text.slice(0, 200)}`);
     return;
   }
-  record("T10.6", "solution analyze", "PASS", `${analyze.json.message.length} chars, state?=${!!analyze.json.state}`);
+  record("T11.6", "solution analyze", "PASS", `${analyze.json.message.length} chars, state?=${!!analyze.json.state}`);
 
   // Step 7: solution brief (minimal productSpec fixture — we're testing the route, not the spec quality)
   log("[step 7/8] POST /api/solution/brief...");
@@ -461,7 +508,7 @@ async function runLane2() {
     }),
   });
   if (brief.status !== 200 || !brief.json?.brief?.markdown) {
-    record("T10.7", "solution brief", "FAIL", `${brief.status}: ${brief.text.slice(0, 200)}`);
+    record("T11.7", "solution brief", "FAIL", `${brief.status}: ${brief.text.slice(0, 200)}`);
     // Continue to scoping with derived fixture features to still cover the route
   } else {
   const b = brief.json.brief;
@@ -471,10 +518,10 @@ async function runLane2() {
     Array.isArray(b.mvpFeatures) && b.mvpFeatures.length > 0 &&
     b.markdown.includes("Build Brief");
   if (!briefOK) {
-    record("T10.7", "solution brief", "FAIL", `shape invalid: personas=${b.personas?.length} features=${b.mvpFeatures?.length} md=${b.markdown?.length}`);
+    record("T11.7", "solution brief", "FAIL", `shape invalid: personas=${b.personas?.length} features=${b.mvpFeatures?.length} md=${b.markdown?.length}`);
     return;
   }
-  record("T10.7", "solution brief", "PASS", `personas=${b.personas.length}, features=${b.mvpFeatures.length}, md=${b.markdown.length}B`);
+  record("T11.7", "solution brief", "PASS", `personas=${b.personas.length}, features=${b.mvpFeatures.length}, md=${b.markdown.length}B`);
   }
 
   // Step 8: solution scoping (uses derived features from productSpec when brief is unavailable)
@@ -490,15 +537,15 @@ async function runLane2() {
     }),
   });
   if (scoping.status !== 200 || !scoping.json?.backlog?.stories) {
-    record("T10.8", "solution scoping", "FAIL", `${scoping.status}: ${scoping.text.slice(0, 200)}`);
+    record("T11.8", "solution scoping", "FAIL", `${scoping.status}: ${scoping.text.slice(0, 200)}`);
     return;
   }
   const stories = scoping.json.backlog.stories;
   if (stories.length < 5 || stories.length > 15) {
-    record("T10.8", "solution scoping", "FAIL", `stories=${stories.length} (expected 5-15 per new parser)`);
+    record("T11.8", "solution scoping", "FAIL", `stories=${stories.length} (expected 5-15 per new parser)`);
     return;
   }
-  record("T10.8", "solution scoping", "PASS", `${stories.length} stories (in 5-15 range)`);
+  record("T11.8", "solution scoping", "PASS", `${stories.length} stories (in 5-15 range)`);
 }
 
 // ---------- MAIN ----------
