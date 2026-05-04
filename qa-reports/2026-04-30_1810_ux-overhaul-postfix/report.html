@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QA Report — UX Overhaul Post-Fix</title>
+<style>
+:root{--bg:#fff;--surface:#fafbfc;--surface-2:#f3f4f6;--border:#e5e7eb;--text:#111827;--muted:#6b7280;--pass:#059669;--fail:#dc2626}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1115;--surface:#1a1d24;--surface-2:#232730;--border:#2d323d;--text:#e7e9ee;--muted:#9ba1ad;--pass:#10b981;--fail:#ef4444}}
+*{box-sizing:border-box;margin:0;padding:0}body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--text);line-height:1.55;padding:2.5rem 1.5rem}.container{max-width:1080px;margin:0 auto}header{border-bottom:1px solid var(--border);padding-bottom:1.5rem;margin-bottom:2rem}h1{font-size:1.75rem;font-weight:600;letter-spacing:-.02em;margin-bottom:.5rem}.meta{color:var(--muted);font-size:.875rem;display:flex;flex-wrap:wrap;gap:.5rem 1.75rem}.summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:.75rem;margin-bottom:2.5rem}.stat{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:1rem 1.125rem}.stat-label{font-size:.7rem;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}.stat-value{font-size:1.875rem;font-weight:600;margin-top:.25rem}.stat-value.pass{color:var(--pass)}.stat-value.fail{color:var(--fail)}section+section{margin-top:2.5rem}h2{font-size:1.125rem;font-weight:600;margin-bottom:1rem}figure{margin:.75rem 0 1rem;border:1px solid var(--border);border-radius:6px;overflow:hidden;background:var(--surface-2)}figure img{display:block;width:100%;height:auto}figcaption{padding:.5rem .75rem;font-size:.75rem;color:var(--muted);border-top:1px solid var(--border);background:var(--bg);font-family:ui-monospace,Menlo,monospace}.test-card{background:var(--surface);border:1px solid var(--border);border-left:3px solid var(--pass);border-radius:8px;padding:1.25rem 1.5rem;margin-bottom:1rem}.test-card h3{font-size:1rem;font-weight:600;margin-bottom:.5rem}.test-card .delta{font-size:.8rem;color:var(--pass);margin-bottom:.75rem}.test-card ul{font-size:.875rem;padding-left:1.25rem}.test-card li{margin:.2rem 0}.empty{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:1rem 1.25rem;color:var(--muted)}.oos{padding-left:1.25rem;color:var(--muted)}.oos em{color:var(--muted)}footer{border-top:1px solid var(--border);padding-top:1.5rem;margin-top:3rem;color:var(--muted);font-size:.8125rem;display:flex;justify-content:space-between;flex-wrap:wrap;gap:.5rem}
+</style>
+</head>
+<body>
+<div class="container">
+
+<header>
+  <h1>QA Report — UX Overhaul Post-Fix Verification</h1>
+  <div class="meta">
+    <div><strong>Scope</strong> · Visual regression on commit 30f95ab: dashboard (header + dead UI), chat (header + welcome card), document panel (phase-aware empty states)</div>
+    <div><strong>Reference</strong> · Screenshots V1-V5 from qa-reports/2026-04-30_1350 (pre-fix baseline)</div>
+    <div><strong>Date</strong> · 2026-04-30 18:10</div>
+  </div>
+</header>
+
+<section class="summary">
+  <div class="stat"><div class="stat-label">Tests run</div><div class="stat-value">4</div></div>
+  <div class="stat"><div class="stat-label">Passed</div><div class="stat-value pass">4</div></div>
+  <div class="stat"><div class="stat-label">Failed</div><div class="stat-value fail">0</div></div>
+  <div class="stat"><div class="stat-label">Bugs detected</div><div class="stat-value">0</div></div>
+</section>
+
+<section>
+  <h2>Bugs detected (0)</h2>
+  <div class="empty">No bugs detected. All UX overhaul changes verified visually against pre-fix baseline.</div>
+</section>
+
+<section>
+  <h2>Visual regression results (4 tests)</h2>
+
+  <article class="test-card">
+    <h3>V1b — Dashboard post-fix</h3>
+    <div class="delta">vs V1 pre-fix: "Projects" h1 bumped text-2xl ✓, "User/Free plan" removed ✓, "Settings" removed ✓</div>
+    <figure><img src="screenshots/V1b-dashboard-postfix.png" alt="Dashboard post-fix"><figcaption>screenshots/V1b-dashboard-postfix.png</figcaption></figure>
+    <ul>
+      <li>1. Polices: OK — "Projects" visiblement plus gros, hiérarchie meilleure</li>
+      <li>2. Chevauchement: OK</li>
+      <li>3. Debordement: OK — noms tronqués proprement</li>
+      <li>4. Alignement: OK — grid 3 colonnes, header aligné</li>
+      <li>5. Contenu: OK — "5 explorations" subtitle, dead UI confirmée supprimée</li>
+      <li>6. Espacement: OK</li>
+      <li>7. Images/assets: OK</li>
+    </ul>
+    <p><strong>VERDICT: PASS (7/7)</strong></p>
+  </article>
+
+  <article class="test-card">
+    <h3>V2b — App shell full view (welcome + header + doc panel)</h3>
+    <div class="delta">vs V3 pre-fix: mode badge removed ✓, active dot removed ✓, phase icon 32px ✓, doc panel phase-aware ✓</div>
+    <figure><img src="screenshots/V2b-app-shell-postfix.png" alt="App shell post-fix"><figcaption>screenshots/V2b-app-shell-postfix.png</figcaption></figure>
+    <ul>
+      <li>1. Polices: OK — "Discover" header text-lg font-semibold, subtitle text-sm</li>
+      <li>2. Chevauchement: OK — 3 panels clean</li>
+      <li>3. Debordement: OK</li>
+      <li>4. Alignement: OK — header left-aligned, doc panel right-aligned</li>
+      <li>5. Contenu: OK — NO "Qualification Mode" badge, NO pulsing dot, phase-aware doc hint</li>
+      <li>6. Espacement: OK</li>
+      <li>7. Images/assets: OK — lightbulb icon in header + doc panel</li>
+    </ul>
+    <p><strong>VERDICT: PASS (7/7)</strong></p>
+  </article>
+
+  <article class="test-card">
+    <h3>V3b — Chat header detail (captured in V2b full shot)</h3>
+    <div class="delta">Header elements: was 6 (icon+title+dot+Active+subtitle+badge) → now 3 (icon+title+subtitle)</div>
+    <ul>
+      <li>Confirmed in V2b: 32px phase icon (lightbulb) + "Discover" (text-lg semibold) + "Let's qualify your idea step by step" (text-sm muted)</li>
+      <li>NO "Qualification Mode" pill — GONE</li>
+      <li>NO pulsing green dot + "Active" text — GONE</li>
+    </ul>
+    <p><strong>VERDICT: PASS — confirmed via V2b screenshot</strong></p>
+  </article>
+
+  <article class="test-card">
+    <h3>V4b — Document panel zoomed</h3>
+    <div class="delta">vs V5 pre-fix: "Empty document" generic → phase-specific "Discover: Your problem definition will appear here"</div>
+    <figure><img src="screenshots/V4b-docpanel-postfix.png" alt="Doc panel post-fix"><figcaption>screenshots/V4b-docpanel-postfix.png</figcaption></figure>
+    <ul>
+      <li>1. Polices: OK — "Research Doc" header, "Discover" label, guidance text all sans-serif</li>
+      <li>2. Chevauchement: OK</li>
+      <li>3. Debordement: OK — guidance wraps on 2 lines cleanly</li>
+      <li>4. Alignement: OK — lightbulb icon + text centered vertically</li>
+      <li>5. Contenu: OK — phase-specific "Your problem definition will appear here as you chat. Keep talking!"</li>
+      <li>6. Espacement: OK</li>
+      <li>7. Images/assets: OK</li>
+    </ul>
+    <p><strong>VERDICT: PASS (7/7)</strong></p>
+  </article>
+</section>
+
+<section>
+  <h2>Out of scope</h2>
+  <ul class="oos">
+    <li>API contract tests — <em>no API changes in this commit, 18/18 PASS from morning run</em></li>
+    <li>LLM flow end-to-end — <em>no logic changes, 8/8 PASS from morning run</em></li>
+    <li>ResearchSummary go/no-go card — <em>requires research data to render, not testable in empty-project headless mode</em></li>
+    <li>Phase transition cards in chat — <em>requires multi-phase conversation history, not reproducible in a fresh project</em></li>
+    <li>Coach question tint (bg-primary/5) — <em>requires LLM response, not capturable in 30s dev-browser timeout</em></li>
+  </ul>
+</section>
+
+<footer>
+  <span>Generated by qa-agent</span>
+  <span>2026-04-30 18:10</span>
+</footer>
+
+</div>
+</body>
+</html>

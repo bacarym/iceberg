@@ -366,7 +366,7 @@ export function ChatPanel({
         )}
       </div>
 
-      {/* Messages */}
+      {/* Messages + active phase block */}
       <div ref={scrollRef} className="flex-1 overflow-y-auto">
         {/* Welcome card — shown before the first message arrives */}
         {messages.length === 0 && !showResearch && (
@@ -391,7 +391,29 @@ export function ChatPanel({
           </motion.div>
         )}
 
-        {/* Research v2 Plan Editor flow — replaces legacy DeepResearch */}
+        {/* Messages — render all phases; insert transition cards at boundaries */}
+        <AnimatePresence mode="popLayout">
+          {messages.map((message, index) => (
+            <Fragment key={message.id}>
+              {index > 0 && message.phase !== messages[index - 1].phase && (
+                <PhaseTransitionCard
+                  fromPhase={messages[index - 1].phase}
+                  toPhase={message.phase}
+                />
+              )}
+              <ChatMessage
+                message={message}
+                isLatest={index === messages.length - 1}
+              />
+            </Fragment>
+          ))}
+        </AnimatePresence>
+
+        {isLoading && <TypingIndicator />}
+
+        {/* Research v2 Plan Editor flow — rendered AFTER messages so it's
+            visible at the bottom right after the phase transition (the chat
+            auto-scrolls to scrollHeight on every message change). */}
         {currentPhase === "research" && showResearch && !researchCompleted && (
           <div className="p-6">
             <div className="max-w-3xl mx-auto space-y-4">
@@ -400,7 +422,7 @@ export function ChatPanel({
                   <div className="text-center">
                     <div className="font-semibold text-fg">Ready to validate this problem?</div>
                     <p className="text-sm text-fg-muted mt-1">
-                      We'll propose a plan across Reddit, X, YouTube, Hacker News, Product Hunt and the web. You can edit every agent before running.
+                      We&apos;ll propose a plan across Reddit, X, YouTube, Hacker News, Product Hunt and the web. You can edit every agent before running.
                     </p>
                   </div>
                   <button
@@ -568,42 +590,29 @@ export function ChatPanel({
             </div>
           </div>
         )}
-
-        {/* Messages — render all phases; insert transition cards at boundaries */}
-        <AnimatePresence mode="popLayout">
-          {messages.map((message, index) => (
-            <Fragment key={message.id}>
-              {index > 0 && message.phase !== messages[index - 1].phase && (
-                <PhaseTransitionCard
-                  fromPhase={messages[index - 1].phase}
-                  toPhase={message.phase}
-                />
-              )}
-              <ChatMessage
-                message={message}
-                isLatest={index === messages.length - 1}
-              />
-            </Fragment>
-          ))}
-        </AnimatePresence>
-
-        {isLoading && <TypingIndicator />}
       </div>
 
-      {/* Start Research Button - appears in ideation when ready */}
+      {/* Plan Research Button - appears in ideation when ready */}
       {currentPhase === "ideation" && messages.filter(m => m.phase === "ideation").length >= 4 && (
-        <div className="px-6 py-3 border-t border-line/50 bg-emerald-50 dark:bg-emerald-900/20">
+        <div className="px-6 py-3 border-t border-line/50 bg-primary-light">
           <div className="flex items-center justify-between max-w-3xl mx-auto">
-            <div className="flex items-center gap-2 text-sm text-emerald-700 dark:text-emerald-300">
+            <div className="flex items-center gap-2 text-sm text-primary">
               <Icons.check className="w-4 h-4" />
               <span>Ready to research? Click to plan your research strategy.</span>
             </div>
             <button
               onClick={() => {
-                const { setPhase } = useProjectStore.getState();
+                const { setPhase, addMessage } = useProjectStore.getState();
                 setPhase("research");
+                // Bridge message so the user sees an explicit "next step" after
+                // the transition card. Avoids the "I clicked, nothing happened"
+                // perception when the plan editor renders at the bottom.
+                addMessage(
+                  "assistant",
+                  "Research plan is set up below. Review the agents (Reddit, X, YouTube, Hacker News, Product Hunt, web), then click **Plan research** to draft it. You'll be able to edit every agent before running.",
+                );
               }}
-              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-medium text-sm transition-colors flex items-center gap-2"
+              className="px-4 py-2 bg-primary hover:bg-primary-hover text-primary-foreground rounded-lg font-medium text-sm transition-colors flex items-center gap-2"
             >
               <Icons.search className="w-4 h-4" />
               Plan Research

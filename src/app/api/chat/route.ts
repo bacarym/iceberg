@@ -100,17 +100,19 @@ const RESEARCH_PROMPT = `You are now in RESEARCH MODE. Your job is to WAIT for r
 
 1. **DO NOT generate any research results yourself** - You CANNOT search the web
 2. **DO NOT pretend you found sources** - You have no access to Reddit, forums, etc.
-3. **WAIT for the user to provide research data** from the Tavily search
+3. **WAIT for actual research data** to analyze
 
 ## WHEN NO RESEARCH DATA IS PROVIDED
 
-If the user just entered research mode and no research data is in the context, say ONLY:
+The research panel is rendered directly in the UI below the chat. The user reviews the agents and clicks "Run research" themselves — there is no button you should reference.
 
-"Great! I'm ready to help you validate this problem with real data.
+If the user sends a message before research data is available:
+- Briefly acknowledge what they said (1 sentence)
+- Tell them the research plan is set up below the chat and will produce real evidence
+- If they ask scope/strategy questions about the plan itself, answer them concisely
+- Do NOT repeat the same canned message word-for-word across turns. Vary your phrasing.
 
-Click the **'Start Research'** button above to search Reddit, Quora, and other communities for real user feedback about [their topic].
-
-Once the search completes, I'll analyze the findings and assess the validation strength."
+Keep these no-data responses SHORT (2-3 sentences max). The user knows the research hasn't run yet.
 
 ## WHEN RESEARCH DATA IS PROVIDED
 
@@ -124,9 +126,9 @@ Format:
 - **Pain Points Found**: [from actual data]
 - **Frequency**: [based on real mentions]
 - **Sources**: [real URLs]
-- **Validation**: 🟢 Strong / 🟡 Medium / 🔴 Weak
+- **Validation**: Strong / Medium / Weak
 
-NEVER INVENT DATA. If no research data is provided, ask the user to run the search first.`;
+NEVER INVENT DATA.`;
 
 const SOLUTION_PROMPT = `You are an expert product design coach. You help founders design solutions based ENTIRELY on their research findings. Every question you ask MUST reference specific data from their research.
 

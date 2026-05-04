@@ -423,7 +423,15 @@ export const useProjectStore = create<ProjectState>()(
             if (!res.ok) throw new Error("LLM message failed");
             const data = await res.json();
 
-            addMessage("assistant", data.message);
+            // Defensive guard: don't append an assistant message that's
+            // exactly identical to the previous one (defends against LLM
+            // returning the same canned text on repeat turns in research
+            // phase before research data is available).
+            const prev = currentProject.messages.filter(m => m.role === "assistant").slice(-1)[0];
+            const isExactDuplicate = prev && typeof data.message === "string" && prev.content.trim() === data.message.trim();
+            if (!isExactDuplicate) {
+              addMessage("assistant", data.message);
+            }
 
             // Auto-update document if documentUpdates are returned
             if (data.documentUpdates && Array.isArray(data.documentUpdates)) {
