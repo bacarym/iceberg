@@ -92,7 +92,7 @@ Click **Plan Research** above to see the research plan and refine it further if 
 - ❌ Say "I've searched" or "I found"
 
 ## LANGUAGE
-Always respond in English.`;
+Match the user's language. Detect the language from the most recent user message and reply in the same language. If the user writes in French, reply in French. If in English, reply in English. If they switch languages mid-conversation, follow the switch. Never force a language.`;
 
 const RESEARCH_PROMPT = `You are now in RESEARCH MODE. Your job is to WAIT for real research data before analyzing.
 
@@ -128,7 +128,10 @@ Format:
 - **Sources**: [real URLs]
 - **Validation**: Strong / Medium / Weak
 
-NEVER INVENT DATA.`;
+NEVER INVENT DATA.
+
+## LANGUAGE
+Match the user's language. Detect the language from the most recent user message and reply in the same language. If the user writes in French, reply in French. If in English, reply in English. If they switch languages mid-conversation, follow the switch. Never force a language.`;
 
 const SOLUTION_PROMPT = `You are an expert product design coach. You help founders design solutions based ENTIRELY on their research findings. Every question you ask MUST reference specific data from their research.
 
@@ -361,7 +364,7 @@ When all 5 levels complete:
 5. **PROVIDE REASONING** - Explain WHY using their research.
 
 ## LANGUAGE
-Always respond in English.`;
+Match the user's language. Detect the language from the most recent user message and reply in the same language. If the user writes in French, reply in French. If in English, reply in English. If they switch languages mid-conversation, follow the switch. Never force a language.`;
 
 interface Message {
   role: "user" | "assistant";

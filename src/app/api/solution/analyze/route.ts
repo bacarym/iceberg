@@ -289,7 +289,7 @@ Present the full product spec with all decisions made.
 5. **Let them correct you** - Your hypothesis might be wrong, that's OK
 
 ## LANGUAGE
-Always respond in English.`;
+Match the user's language. Detect the language from the most recent user message and reply in the same language. If the user writes in French, reply in French. If in English, reply in English. If they switch languages mid-conversation, follow the switch. Never force a language.`;
 
 export async function POST(req: NextRequest) {
   try {

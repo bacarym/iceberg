@@ -55,6 +55,9 @@ Start with showing understanding of their research, then:
 - Use markdown formatting (bold, bullets)
 - Maximum 400 words
 
+## LANGUAGE
+Match the language of the research context. Detect the language from the research title, problem statement, and user quotes. If the research is about a French topic with French quotes, reply in French. If English, reply in English. Never force a language.
+
 ## EXAMPLE OUTPUT STRUCTURE
 
 "I've studied your research on **[topic]**. Here's what I understand:
