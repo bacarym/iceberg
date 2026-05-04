@@ -31,6 +31,7 @@ export interface DocumentUpdate {
 export interface MessageMetadata {
   researchTask?: ResearchTask;
   documentUpdate?: DocumentUpdate;
+  type?: "bridge" | "research-recap";
 }
 
 // Research types

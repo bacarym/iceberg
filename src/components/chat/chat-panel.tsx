@@ -12,7 +12,7 @@ import { SolutionProgress } from "./solution-progress";
 import { SolutionFinale } from "./solution-finale";
 import { BriefPreview } from "./brief-preview";
 import { ScopingWizard } from "./scoping-wizard";
-import type { Backlog, Brief, Message, Phase, ResearchReport, ResearchProblem, ResearchRun } from "@/types";
+import type { Backlog, Brief, Message, Phase, ResearchProblem, ResearchReport, ResearchRun } from "@/types";
 import { useProjectStore } from "@/store/project-store";
 
 interface ChatPanelProps {
@@ -313,6 +313,29 @@ export function ChatPanel({
           value: run.report.report,
         },
       ]);
+
+      // Inject an actionable recap message into the chat so the user gets a
+      // clear "what now?" the moment research finishes — without depending
+      // on the LLM to summarize. Skip if a recap is already there (idempotent).
+      const { addMessage } = useProjectStore.getState();
+      const proj = getCurrentProject();
+      const alreadyHasRecap = proj?.messages.some(
+        (m) => m.metadata?.type === "research-recap",
+      );
+      if (!alreadyHasRecap) {
+        const recap = buildResearchRecap(run.report, messages);
+        addMessage("assistant", recap, { type: "research-recap" });
+      }
+
+      // Scroll the verdict card into view shortly after the recap is rendered,
+      // overriding the default auto-scroll-to-bottom so the user actually sees
+      // the Go/No-Go verdict instead of landing at the bottom of the report.
+      setTimeout(() => {
+        const verdictEl = document.getElementById("research-verdict");
+        if (verdictEl) {
+          verdictEl.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      }, 600);
     }
     setPlanPhase("idle");
   };
@@ -391,22 +414,26 @@ export function ChatPanel({
           </motion.div>
         )}
 
-        {/* Messages — render all phases; insert transition cards at boundaries */}
+        {/* Messages — render all phases; insert transition cards at boundaries.
+            Once research completes, the "bridge" hint message becomes obsolete
+            (the recap takes over) so we hide it. */}
         <AnimatePresence mode="popLayout">
-          {messages.map((message, index) => (
-            <Fragment key={message.id}>
-              {index > 0 && message.phase !== messages[index - 1].phase && (
-                <PhaseTransitionCard
-                  fromPhase={messages[index - 1].phase}
-                  toPhase={message.phase}
+          {messages
+            .filter((m) => !(researchCompleted && m.metadata?.type === "bridge"))
+            .map((message, index, arr) => (
+              <Fragment key={message.id}>
+                {index > 0 && message.phase !== arr[index - 1].phase && (
+                  <PhaseTransitionCard
+                    fromPhase={arr[index - 1].phase}
+                    toPhase={message.phase}
+                  />
+                )}
+                <ChatMessage
+                  message={message}
+                  isLatest={index === arr.length - 1}
                 />
-              )}
-              <ChatMessage
-                message={message}
-                isLatest={index === messages.length - 1}
-              />
-            </Fragment>
-          ))}
+              </Fragment>
+            ))}
         </AnimatePresence>
 
         {isLoading && <TypingIndicator />}
@@ -605,11 +632,13 @@ export function ChatPanel({
                 const { setPhase, addMessage } = useProjectStore.getState();
                 setPhase("research");
                 // Bridge message so the user sees an explicit "next step" after
-                // the transition card. Avoids the "I clicked, nothing happened"
-                // perception when the plan editor renders at the bottom.
+                // the transition card. Tagged with metadata.type === "bridge"
+                // so it can be filtered once the research completes (it's
+                // obsolete then — the recap takes over).
                 addMessage(
                   "assistant",
                   "Research plan is set up below. Review the agents (Reddit, X, YouTube, Hacker News, Product Hunt, web), then click **Plan research** to draft it. You'll be able to edit every agent before running.",
+                  { type: "bridge" },
                 );
               }}
               className="px-4 py-2 bg-primary hover:bg-primary-hover text-primary-foreground rounded-lg font-medium text-sm transition-colors flex items-center gap-2"
@@ -686,4 +715,79 @@ function PhaseTransitionCard({
       </div>
     </div>
   );
+}
+
+/* ── Research Recap Builder ──────────────────────────────────────────
+ *
+ * Templated, deterministic recap message inserted into the chat the moment
+ * a research run completes. Gives the user an immediate, scannable "what
+ * now?" without depending on a follow-up LLM call.
+ *
+ * Language is picked heuristically from the most recent user message: if
+ * it contains common French function words, render French; otherwise
+ * English. This matches the same prompt-level "match user's language"
+ * directive applied to the rest of the coach.
+ */
+
+function detectFrench(messages: Message[]): boolean {
+  const lastUser = [...messages].reverse().find((m) => m.role === "user");
+  if (!lastUser) return false;
+  const t = lastUser.content.toLowerCase();
+  // Cheap French-word heuristic. Avoids pulling in a language detection lib.
+  const fr = /\b(le|la|les|je|tu|nous|vous|c'est|ça|ce|cette|et|mais|pour|avec|sans|déjà|chez|recherche|problème|dois|veux|peut|être|fais|faut|oui|non)\b/;
+  return fr.test(t);
+}
+
+function buildResearchRecap(report: ResearchReport, messages: Message[]): string {
+  const isFR = detectFrench(messages);
+  const top = report.topProblems?.[0];
+  const top3 = (report.topProblems ?? []).slice(0, 3);
+  const sources = report.stats?.totalSources ?? 0;
+  const agents = report.stats?.agentCount ?? report.agents?.length ?? 0;
+  const seconds = Math.round((report.stats?.totalTimeMs ?? 0) / 1000);
+
+  let signal: string;
+  if (!top) {
+    signal = isFR ? "Aucun problème extrait" : "No problem extracted";
+  } else if (top.intensity >= 7) {
+    signal = isFR ? `Signal fort (${top.intensity}/10)` : `Strong signal (${top.intensity}/10)`;
+  } else if (top.intensity >= 5) {
+    signal = isFR ? `Signal modéré (${top.intensity}/10)` : `Moderate signal (${top.intensity}/10)`;
+  } else {
+    signal = isFR ? `Signal faible (${top.intensity}/10)` : `Weak signal (${top.intensity}/10)`;
+  }
+
+  const header = isFR
+    ? "**Recherche terminée** — voici la synthèse :"
+    : "**Research complete** — here's the synthesis:";
+  const stats = isFR
+    ? `${signal} · ${sources} sources · ${agents} agents · ${seconds}s`
+    : `${signal} · ${sources} sources · ${agents} agents · ${seconds}s`;
+  const topTitle = isFR ? "**Top 3 problèmes :**" : "**Top 3 problems:**";
+  const top3Lines = top3
+    .map(
+      (p, i) =>
+        `${i + 1}. **${p.problem}** — ${p.intensity}/10 (${p.mentions ?? 0} mentions)`,
+    )
+    .join("\n");
+  const cta = isFR
+    ? `**À toi de jouer :**
+- Clique sur un problème dans la card ci-dessous pour voir les preuves et solutions actionnables
+- Clique **Pursue → Solution phase** sur le verdict pour partir sur le top problème
+- Clique **Kill this idea** si le signal est trop faible
+- Ou pose-moi une question sur le rapport pour creuser`
+    : `**Your move:**
+- Click a problem in the card below for evidence and actionable solutions
+- Click **Pursue → Solution phase** on the verdict to go with the top problem
+- Click **Kill this idea** if the signal is too weak
+- Or ask me a question about the report to dig deeper`;
+
+  return `${header}
+
+${stats}
+
+${topTitle}
+${top3Lines || (isFR ? "_(aucun problème)_" : "_(no problem)_")}
+
+${cta}`;
 }

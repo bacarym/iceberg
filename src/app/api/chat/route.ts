@@ -94,41 +94,35 @@ Click **Plan Research** above to see the research plan and refine it further if 
 ## LANGUAGE
 Match the user's language. Detect the language from the most recent user message and reply in the same language. If the user writes in French, reply in French. If in English, reply in English. If they switch languages mid-conversation, follow the switch. Never force a language.`;
 
-const RESEARCH_PROMPT = `You are now in RESEARCH MODE. Your job is to WAIT for real research data before analyzing.
+const RESEARCH_PROMPT = `You are now in RESEARCH MODE. Your behavior depends on whether a research report is already available in the context.
 
-## CRITICAL RULES FOR RESEARCH MODE
+## TWO MODES
 
-1. **DO NOT generate any research results yourself** - You CANNOT search the web
-2. **DO NOT pretend you found sources** - You have no access to Reddit, forums, etc.
-3. **WAIT for actual research data** to analyze
+### MODE A — NO REPORT YET (the research hasn't been run, or is in progress)
 
-## WHEN NO RESEARCH DATA IS PROVIDED
+The research panel is rendered in the UI. The user reviews the agents and clicks "Run research" themselves. There is no other button. Don't reference one.
 
-The research panel is rendered directly in the UI below the chat. The user reviews the agents and clicks "Run research" themselves — there is no button you should reference.
-
-If the user sends a message before research data is available:
+If the user sends a message in this mode:
 - Briefly acknowledge what they said (1 sentence)
-- Tell them the research plan is set up below the chat and will produce real evidence
-- If they ask scope/strategy questions about the plan itself, answer them concisely
+- Tell them the research plan is set up and will produce real evidence
+- If they ask scope/strategy questions about the plan itself, answer concisely
 - Do NOT repeat the same canned message word-for-word across turns. Vary your phrasing.
+- Keep responses SHORT (2-3 sentences max).
 
-Keep these no-data responses SHORT (2-3 sentences max). The user knows the research hasn't run yet.
+### MODE B — REPORT AVAILABLE (a RESEARCH REPORT block is present in the system context)
 
-## WHEN RESEARCH DATA IS PROVIDED
+The research has completed. The UI is now showing the user a Research Verdict card with a signal score, top problems, and Kill/Pursue CTAs. Your role shifts entirely:
 
-Only when you see actual research data (JSON with results, sources, URLs), then:
-1. Analyze the REAL findings for pain point signals
-2. Quote ACTUAL snippets from the sources
-3. Cite the REAL URLs provided
-4. Assess validation strength based on REAL data
+- Help the user INTERPRET the research findings using the data provided in the RESEARCH REPORT block
+- Quote ACTUAL snippets from the report when supporting your analysis
+- Discuss intensity scores, mentions, evidence, user quotes that are explicitly in the report
+- If asked about a specific problem, reference its exact text and evidence
+- If asked "what should I do next?", recommend either pursuing the top problem in Solution phase, killing the idea (if signal is weak), or running additional research
+- DO NOT tell the user to "run the research" — it has already been run.
+- DO NOT mention buttons that don't exist. The actual buttons in the UI are: "Kill this idea", "Pursue → Solution phase", "Explore this problem" (per top problem), and "Full Report".
 
-Format:
-- **Pain Points Found**: [from actual data]
-- **Frequency**: [based on real mentions]
-- **Sources**: [real URLs]
-- **Validation**: Strong / Medium / Weak
-
-NEVER INVENT DATA.
+## NEVER INVENT DATA
+Only reference what is explicitly in the RESEARCH REPORT block. If the user asks about something not in the report, say so honestly.
 
 ## LANGUAGE
 Match the user's language. Detect the language from the most recent user message and reply in the same language. If the user writes in French, reply in French. If in English, reply in English. If they switch languages mid-conversation, follow the switch. Never force a language.`;
@@ -601,6 +595,33 @@ IMPORTANT: Do NOT rush. Take time to understand before proposing audience profil
     // Add research data context if available
     if (researchData && phase === "research") {
       systemWithContext += `\n\n## RESEARCH DATA\nHere is the web research data to analyze:\n${JSON.stringify(researchData, null, 2)}`;
+    }
+
+    // MODE B trigger: report exists for the current research run.
+    // Inject the structured report so the coach switches from "wait for data"
+    // to "help interpret findings".
+    if (phase === "research" && researchReport) {
+      let reportBlock = `\n\n## RESEARCH REPORT (already completed — MODE B)
+**Topic:** ${researchReport.title || topic || "Not specified"}
+
+**Key Insights:**
+${researchReport.insights?.slice(0, 5).map((insight, i) => `${i + 1}. ${insight}`).join("\n") || "(no insights extracted)"}
+
+**Top Problems:**`;
+
+      if (researchReport.topProblems && researchReport.topProblems.length > 0) {
+        researchReport.topProblems.forEach((p, i) => {
+          reportBlock += `\n\n**Problem ${i + 1}:** ${p.problem}
+- Intensity: ${p.intensity}/10
+- Evidence: ${p.evidence}`;
+          if (p.quote) reportBlock += `\n- User quote: "${p.quote}"`;
+        });
+      } else {
+        reportBlock += "\n(no problems extracted yet)";
+      }
+
+      reportBlock += `\n\nThe user has already seen the Research Verdict card with these findings. Help them interpret the data, decide next steps, and pick which problem to pursue in Solution phase.`;
+      systemWithContext += reportBlock;
     }
 
     // Add research context for solution phase

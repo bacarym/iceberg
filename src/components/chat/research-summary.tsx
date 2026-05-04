@@ -59,7 +59,9 @@ export function ResearchSummary({
   onProblemClick,
   onViewFullReport,
 }: ResearchSummaryProps) {
-  const [expandedIndex, setExpandedIndex] = useState<number | null>(null);
+  // Auto-expand the top problem so the user immediately sees evidence + the
+  // "Explore this problem" CTA without having to discover the accordion.
+  const [expandedIndex, setExpandedIndex] = useState<number | null>(0);
   const setPhase = useProjectStore((s) => s.setPhase);
 
   const topProblem = topProblems[0] ?? null;
@@ -91,7 +93,7 @@ export function ResearchSummary({
     >
       {/* Go / No-Go Verdict */}
       {topProblem && signal && (
-        <div className={cn("p-6 border-b border-line", signal.bg)}>
+        <div id="research-verdict" className={cn("p-6 border-b border-line", signal.bg)}>
           <div className="mb-3">
             <div className="flex items-center gap-2 mb-2">
               <Icons.target className="w-5 h-5 text-fg-secondary" />
