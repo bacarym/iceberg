@@ -619,37 +619,6 @@ export function ChatPanel({
         )}
       </div>
 
-      {/* Plan Research Button - appears in ideation when ready */}
-      {currentPhase === "ideation" && messages.filter(m => m.phase === "ideation").length >= 4 && (
-        <div className="px-6 py-3 border-t border-line/50 bg-primary-light">
-          <div className="flex items-center justify-between max-w-3xl mx-auto">
-            <div className="flex items-center gap-2 text-sm text-primary">
-              <Icons.check className="w-4 h-4" />
-              <span>Ready to research? Click to plan your research strategy.</span>
-            </div>
-            <button
-              onClick={() => {
-                const { setPhase, addMessage } = useProjectStore.getState();
-                setPhase("research");
-                // Bridge message so the user sees an explicit "next step" after
-                // the transition card. Tagged with metadata.type === "bridge"
-                // so it can be filtered once the research completes (it's
-                // obsolete then — the recap takes over).
-                addMessage(
-                  "assistant",
-                  "Research plan is set up below. Review the agents (Reddit, X, YouTube, Hacker News, Product Hunt, web), then click **Plan research** to draft it. You'll be able to edit every agent before running.",
-                  { type: "bridge" },
-                );
-              }}
-              className="px-4 py-2 bg-primary hover:bg-primary-hover text-primary-foreground rounded-lg font-medium text-sm transition-colors flex items-center gap-2"
-            >
-              <Icons.search className="w-4 h-4" />
-              Plan Research
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* Input */}
       <ChatInput
         onSend={onSendMessage}

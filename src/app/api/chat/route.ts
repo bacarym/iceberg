@@ -50,14 +50,18 @@ After 2-3 exchanges, summarize the scope:
 Is this the right scope for research, or should I adjust something?"
 
 ### STEP 5: ONLY THEN PROPOSE RESEARCH
-After user confirms:
+After user confirms scope, end your message with a clear ask to start research. The exact phrase you use must contain "ready to run this research" (or in French: "prêt à lancer la recherche") so the system can detect the trigger. Example:
 
-"Great! I'll search Reddit, forums and review sites for:
+"Great! I'm ready to run this research and search Reddit, forums and review sites for:
 - User complaints about [specific topic]
 - Pain points with [specific aspect]
 - Frustrations from [target users]
 
-Click **Plan Research** above to see the research plan and refine it further if needed!"
+Shall I launch it?"
+
+(Or in French: "Parfait ! Je suis prêt à lancer la recherche pour chercher sur Reddit, forums et sites d'avis : [...]. On y va ?")
+
+DO NOT reference any UI button — the system handles the transition automatically once the user confirms ("yes", "ok", "go", "oui", "vas-y", "lance"). Your job is just to ask clearly and wait for confirmation.
 
 ## CLARIFYING QUESTIONS EXAMPLES
 
@@ -714,25 +718,55 @@ ${researchReport.insights?.slice(0, 5).map((insight, i) => `${i + 1}. ${insight}
     // Determine next step
     const nextStep = determineNextStep(message, phase);
 
-    // Determine if we should transition to research phase
+    // Determine if we should transition to research phase. The coach proposes
+    // research with a phrase containing one of the trigger patterns below; the
+    // user then confirms with a short affirmative. Both EN and FR are
+    // supported so the language-matching coach prompt works end-to-end.
     let nextPhase: string | null = null;
     if (phase === "ideation") {
-      // Check if the AI is asking to start research
-      if (message.toLowerCase().includes("ready to start the research") || 
-          message.toLowerCase().includes("ready for me to run this research") ||
-          message.toLowerCase().includes("ready to run this research")) {
-        nextPhase = "research_pending"; // Signal that next positive response should trigger research
+      const researchProposalPatterns = [
+        "ready to start the research",
+        "ready for me to run this research",
+        "ready to run this research",
+        "prêt à lancer la recherche",
+        "pret a lancer la recherche",
+        "prête à lancer la recherche",
+        "lancer la recherche maintenant",
+      ];
+      const userConfirmPatterns = [
+        // English
+        "yes", "yep", "sure", "ok", "okay", "go", "let's go", "let's", "start", "do it",
+        // French
+        "oui", "ouais", "vas-y", "vas y", "lance", "go ahead", "on y va", "c'est parti", "c est parti", "fonce", "ok ça marche", "d'accord", "daccord",
+      ];
+
+      const messageLower = message.toLowerCase();
+      const matchesResearchProposal = researchProposalPatterns.some((p) =>
+        messageLower.includes(p),
+      );
+
+      // Check if the AI is proposing research in this turn
+      if (matchesResearchProposal) {
+        nextPhase = "research_pending";
       }
-      // Check if user is confirming after the research proposal
-      const lastAssistantMessage = messages.filter(m => m.role === "assistant").pop()?.content || "";
-      const lastUserMessage = messages.filter(m => m.role === "user").pop()?.content?.toLowerCase() || "";
-      if ((lastAssistantMessage.toLowerCase().includes("ready to start the research") ||
-           lastAssistantMessage.toLowerCase().includes("ready for me to run this research") ||
-           lastAssistantMessage.toLowerCase().includes("ready to run this research")) &&
-          (lastUserMessage.includes("yes") || lastUserMessage.includes("ok") || 
-           lastUserMessage.includes("go") || lastUserMessage.includes("sure") ||
-           lastUserMessage.includes("let's") || lastUserMessage.includes("start"))) {
-        nextPhase = "research"; // Actually transition to research
+
+      // Check if user just confirmed after the AI proposed research previously
+      const lastAssistantMessage =
+        messages.filter((m) => m.role === "assistant").pop()?.content?.toLowerCase() || "";
+      const lastUserMessage =
+        messages.filter((m) => m.role === "user").pop()?.content?.toLowerCase().trim() || "";
+
+      const previousAssistantProposed = researchProposalPatterns.some((p) =>
+        lastAssistantMessage.includes(p),
+      );
+      const userConfirmed = userConfirmPatterns.some((p) => {
+        // Match as a whole word/phrase to avoid "yes" matching "yesterday" etc.
+        const re = new RegExp(`\\b${p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i");
+        return re.test(lastUserMessage);
+      });
+
+      if (previousAssistantProposed && userConfirmed) {
+        nextPhase = "research";
       }
     }
 

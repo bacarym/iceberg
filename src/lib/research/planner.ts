@@ -1,4 +1,5 @@
 import { AGENT_CATALOG, getAgentById } from "./catalog";
+import { callGemini } from "@/lib/gemini-client";
 import type { AgentDefinition, PlannedAgent, ResearchRun } from "@/types";
 
 interface GeneratePlanParams {
@@ -21,28 +22,8 @@ function makeId(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
-async function callGemini(prompt: string, maxTokens = 1500): Promise<string> {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) throw new Error("GEMINI_API_KEY not set");
-  const model = process.env.GEMINI_MODEL ?? "gemini-2.0-flash";
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
-      generationConfig: { temperature: 0.4, maxOutputTokens: maxTokens },
-    }),
-  });
-  if (!res.ok) throw new Error(`Gemini call failed (${res.status}): ${await res.text()}`);
-  const data = (await res.json()) as {
-    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-  };
-  return data.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
-}
-
 function parseGeminiJSON<T>(raw: string): T | null {
+  if (!raw) return null;
   let clean = raw.trim();
   if (clean.startsWith("```")) {
     clean = clean.replace(/```json\s*/gi, "").replace(/```/g, "").trim();
@@ -117,14 +98,34 @@ function mapSelectionToPlannedAgent(sel: GeminiSelection, topic: string): Planne
 
 export async function generatePlan(params: GeneratePlanParams): Promise<ResearchRun> {
   const prompt = buildPrompt(params);
+  const apiKey = process.env.GEMINI_API_KEY;
   let selections: GeminiSelection[] = [];
 
-  try {
-    const raw = await callGemini(prompt);
-    const parsed = parseGeminiJSON<{ selected?: GeminiSelection[] }>(raw);
-    selections = parsed?.selected ?? [];
-  } catch {
-    selections = [];
+  if (apiKey) {
+    // Same retry pattern as the synthesizer: first attempt without strict-hint,
+    // retry with strict-hint if the model wraps the JSON in prose. Thinking
+    // budget disabled for structured output (otherwise gemini-2.5-flash eats
+    // its own output token budget).
+    for (const [strictHint, tokens] of [[false, 3000], [true, 6000]] as const) {
+      try {
+        const raw = await callGemini({
+          apiKey,
+          prompt,
+          maxOutputTokens: tokens,
+          temperature: 0.4,
+          responseMimeType: "application/json",
+          strictHint,
+          thinkingBudget: 0,
+        });
+        const parsed = parseGeminiJSON<{ selected?: GeminiSelection[] }>(raw);
+        if (parsed?.selected && parsed.selected.length > 0) {
+          selections = parsed.selected;
+          break;
+        }
+      } catch (err) {
+        console.error(`[planner] Gemini call failed (strictHint=${strictHint}):`, err);
+      }
+    }
   }
 
   if (selections.length === 0) {

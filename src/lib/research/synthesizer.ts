@@ -5,32 +5,61 @@ import type {
   ResearchRun,
   SourceItem,
 } from "@/types";
+import { callGemini } from "@/lib/gemini-client";
 
-async function callGeminiJSON<T>(prompt: string, maxTokens = 2048): Promise<T | null> {
+async function callGeminiJSON<T>(prompt: string, maxTokens = 6000): Promise<T | null> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error("GEMINI_API_KEY not set");
-  const model = process.env.GEMINI_MODEL ?? "gemini-2.0-flash";
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
-      generationConfig: { temperature: 0.4, maxOutputTokens: maxTokens },
-    }),
-  });
-  if (!res.ok) throw new Error(`Gemini call failed (${res.status})`);
-  const data = (await res.json()) as {
-    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-  };
-  const raw = (data.candidates?.[0]?.content?.parts?.[0]?.text ?? "").trim();
-  let clean = raw;
+
+  // Disable thinking budget for structured JSON generation. Gemini 2.5-flash
+  // otherwise burns thousands of tokens in internal reasoning before producing
+  // output, causing truncated JSON well below maxOutputTokens.
+  let raw = "";
+  try {
+    raw = await callGemini({
+      apiKey,
+      prompt,
+      maxOutputTokens: maxTokens,
+      temperature: 0.4,
+      responseMimeType: "application/json",
+      thinkingBudget: 0,
+    });
+  } catch (err) {
+    console.error("[synthesizer] Gemini call failed (attempt 1):", err);
+  }
+
+  const parsed = parseStrictJSON<T>(raw);
+  if (parsed) return parsed;
+
+  // Retry with strict-hint, even more tokens, and still no thinking.
+  try {
+    raw = await callGemini({
+      apiKey,
+      prompt,
+      maxOutputTokens: maxTokens * 2,
+      temperature: 0.4,
+      responseMimeType: "application/json",
+      strictHint: true,
+      thinkingBudget: 0,
+    });
+  } catch (err) {
+    console.error("[synthesizer] Gemini call failed (retry):", err);
+    return null;
+  }
+
+  return parseStrictJSON<T>(raw);
+}
+
+function parseStrictJSON<T>(raw: string): T | null {
+  if (!raw) return null;
+  let clean = raw.trim();
   if (clean.startsWith("```")) {
     clean = clean.replace(/```json\s*/gi, "").replace(/```/g, "").trim();
   }
   try {
     return JSON.parse(clean) as T;
-  } catch {
+  } catch (err) {
+    console.error("[synthesizer] JSON parse failed:", (err as Error).message, "— raw:", clean.slice(0, 200));
     return null;
   }
 }
@@ -69,7 +98,7 @@ Return STRICT JSON only:
   "summary": "1-2 sentences"
 }`;
 
-  const json = await callGeminiJSON<AgentRunResult["analysis"]>(prompt, 1500);
+  const json = await callGeminiJSON<AgentRunResult["analysis"]>(prompt, 4000);
   return json ?? undefined;
 }
 
@@ -114,7 +143,7 @@ Return STRICT JSON only:
     title?: string;
     insights?: string[];
     topProblems?: ResearchReport["topProblems"];
-  }>(prompt, 2500);
+  }>(prompt, 8000);
 
   const title = json?.title ?? run.topic;
   const insights = json?.insights ?? [];
