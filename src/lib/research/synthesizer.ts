@@ -89,6 +89,8 @@ QUERY: "${agent.query}"
 ITEMS (JSON array):
 ${JSON.stringify(sample, null, 2)}
 
+LANGUAGE: Detect the language of TOPIC FOCUS and QUERY above. If they are in French, write all string fields below (keyProblems, userQuotes.text, patterns, summary) in French. If English, English. Match the user's language. User-quoted text should be preserved verbatim from the source.
+
 Return STRICT JSON only:
 {
   "keyProblems": ["..."],
@@ -121,6 +123,8 @@ export async function synthesize(run: ResearchRun): Promise<ResearchReport> {
 TOPIC: "${run.topic}"
 AGENT ANALYSES (JSON):
 ${JSON.stringify(analyses, null, 2)}
+
+LANGUAGE: Detect the language of TOPIC above. If in French, write all natural-language fields (title, insights, topProblems.problem, topProblems.evidence) in French. If English, English. Match the user's language so the entire report stays consistent with how the user phrased their problem. Preserve user quotes verbatim from the source.
 
 Return STRICT JSON only:
 {
