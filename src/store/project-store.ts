@@ -50,6 +50,7 @@ interface ProjectState {
 
   // Project Actions
   createProject: (name: string, modelId?: AppModelId) => string;
+  importProject: (project: Project) => string;
   setProjectModel: (modelId: AppModelId) => void;
   getProjectModel: () => AppModelId;
   loadProject: (projectId: string) => void;
@@ -322,6 +323,30 @@ export const useProjectStore = create<ProjectState>()(
         }));
 
         return newProject.id;
+      },
+
+      importProject: (incoming) => {
+        const project = serializeProject(incoming);
+        const hasMessages = project.messages.length > 0;
+
+        set((state) => {
+          const exists = state.projects.some((candidate) => candidate.id === project.id);
+          return {
+            projects: exists
+              ? state.projects.map((candidate) =>
+                  candidate.id === project.id ? project : candidate,
+                )
+              : [project, ...state.projects],
+            currentProjectId: project.id,
+            welcomeSent: hasMessages,
+            topic: project.name,
+            welcomeAttemptedProjectIds: hasMessages
+              ? Array.from(new Set([...state.welcomeAttemptedProjectIds, project.id]))
+              : state.welcomeAttemptedProjectIds,
+          };
+        });
+
+        return project.id;
       },
 
       setProjectModel: (modelId) => {

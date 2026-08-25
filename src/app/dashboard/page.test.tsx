@@ -16,6 +16,7 @@ const storeState = vi.hoisted(() => ({
   projects: [] as Array<never>,
   createProject: vi.fn(() => "project-1"),
   deleteProject: vi.fn(),
+  importProject: vi.fn(() => "msokd6nnagm"),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -38,6 +39,7 @@ describe("<DashboardPage> project model selection", () => {
     navigation.push.mockClear();
     storeState.createProject.mockClear();
     storeState.deleteProject.mockClear();
+    storeState.importProject.mockClear();
   });
 
   it("defaults new explorations to the recommended Luna model", () => {
@@ -168,6 +170,46 @@ describe("<DashboardPage> project model selection", () => {
     cancelButton.focus();
     await user.tab();
     expect(document.activeElement).toBe(closeButton);
+
+    unmount();
+  });
+
+  it("imports a project file and opens it", async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<DashboardPage />);
+    const file = new File(
+      [
+        JSON.stringify({
+          version: 1,
+          project: {
+            id: "msokd6nnagm",
+            name: "Friendship breakup app",
+            currentPhase: "ideation",
+            phases: {
+              ideation: "completed",
+              research: "completed",
+              solution: "current",
+            },
+            document: { id: "doc_1" },
+            messages: [],
+          },
+        }),
+      ],
+      "iceberg-friendship-breakup-app-msokd6nnagm.json",
+      { type: "application/json" },
+    );
+
+    await user.upload(
+      document.querySelector('input[type="file"]') as HTMLInputElement,
+      file,
+    );
+
+    await waitFor(() => {
+      expect(storeState.importProject).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "msokd6nnagm" }),
+      );
+      expect(navigation.push).toHaveBeenCalledWith("/app/msokd6nnagm");
+    });
 
     unmount();
   });

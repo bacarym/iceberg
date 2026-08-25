@@ -54,7 +54,7 @@ function makeTikTokRun(status: ResearchRun["status"] = "draft"): ResearchRun {
 }
 
 describe("TikTok research UI", () => {
-  it("shows and persists edits to all five TikTok intent lanes", async () => {
+  it("shows TikTok as a themed source with an editable result cap", async () => {
     const onRunChange = vi.fn();
     render(
       <ResearchPlanEditor
@@ -66,24 +66,18 @@ describe("TikTok research UI", () => {
       />,
     );
 
-    expect(screen.getByLabelText("Pain query")).toBeTruthy();
-    expect(screen.getByLabelText("Desire query")).toBeTruthy();
-    expect(screen.getByLabelText("Workaround query")).toBeTruthy();
-    expect(screen.getByLabelText("Purchase intent query")).toBeTruthy();
-    expect(screen.getByLabelText("Contradiction query")).toBeTruthy();
-    expect(screen.getByText("TikTok actor charges capped at $5")).toBeTruthy();
+    expect(screen.getByText("Detect repeated TikTok attention signals")).toBeTruthy();
+    expect(screen.getByText("videos")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Launch" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Refuse" })).toBeTruthy();
 
-    const painInput = screen.getByLabelText("Pain query");
-    fireEvent.change(painInput, {
-      target: { value: "budgeting app weekly review frustration" },
-    });
-    fireEvent.blur(painInput);
-
-    await waitFor(() => expect(onRunChange).toHaveBeenCalledTimes(1));
-    const updatedRun = onRunChange.mock.calls[0][0] as ResearchRun;
-    expect(updatedRun.agents[0].tiktokQueryPlan?.queries[0].text).toBe(
-      "budgeting app weekly review frustration",
+    const cap = screen.getByLabelText(
+      /collect up to this many TikTok videos/i,
     );
+    fireEvent.change(cap, { target: { value: "80" } });
+    await waitFor(() => expect(onRunChange).toHaveBeenCalled());
+    const updatedRun = onRunChange.mock.calls[0][0] as ResearchRun;
+    expect(updatedRun.agents[0].sourceParamsOverride?.maxItems).toBe(80);
   });
 
   it("explains multi-pass collection while the TikTok agent runs", () => {

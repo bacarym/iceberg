@@ -1,12 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { motion } from "framer-motion";
 import { Icons } from "@/components/ui/icons";
-import { cn } from "@/lib/utils";
 import { getResearchRunValidationError } from "@/lib/research/validation";
-import { ResearchModelBadge } from "./research-model-selector";
-import type { PlannedAgent, ResearchRun, SourceId } from "@/types";
+import { countFoundResults, themesFromAgents } from "@/lib/research/theme-agents";
+import { ResearchThemeBoard } from "./research-theme-board";
+import type { ResearchRun } from "@/types";
 
 interface ResearchRunningProps {
   runId: string;
@@ -16,32 +15,6 @@ interface ResearchRunningProps {
   onPollingError: (message: string) => void;
   initialRun?: ResearchRun; // avoid first-paint delay
 }
-
-const SOURCE_LABELS: Record<SourceId, string> = {
-  "apify-reddit": "Reddit",
-  "apify-twitter": "X/Twitter",
-  "apify-youtube": "YouTube",
-  "apify-producthunt": "Product Hunt",
-  "apify-tiktok": "TikTok",
-  "hn-algolia": "Hacker News",
-  tavily: "Tavily Web",
-};
-
-const STATUS_LABEL: Record<PlannedAgent["status"], string> = {
-  pending: "Queued",
-  running: "Running",
-  done: "Done",
-  error: "Error",
-  skipped: "Skipped",
-};
-
-const STATUS_COLOR: Record<PlannedAgent["status"], string> = {
-  pending: "bg-bg-secondary text-fg-muted",
-  running: "bg-primary-muted text-primary animate-pulse",
-  done: "bg-success-muted text-success",
-  error: "bg-error-muted text-error",
-  skipped: "bg-bg-secondary text-fg-muted",
-};
 
 const TERMINAL_STATUSES: ReadonlyArray<ResearchRun["status"]> = [
   "done",
@@ -209,158 +182,35 @@ export function ResearchRunning({
     );
   }
 
-  const doneCount = run.agents.filter((a) => a.status === "done").length;
-  const errorCount = run.agents.filter((a) => a.status === "error").length;
-  const totalItems = run.agents.reduce(
-    (sum, a) => sum + (a.result?.itemsCount ?? 0),
-    0,
+  const doneCount = run.agents.filter((agent) => agent.status === "done").length;
+  const themes = themesFromAgents(run.agents);
+  const tiktokRunning = run.agents.some(
+    (agent) => agent.sourceId === "apify-tiktok" && agent.status === "running",
   );
-  const progressPct = run.agents.length
-    ? Math.round(((doneCount + errorCount) / run.agents.length) * 100)
-    : 0;
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="workspace-artifact"
-    >
-      <div className="workspace-artifact-header">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-2">
-          <div>
-            <div className="text-xs font-medium text-primary uppercase tracking-wide">
-              Research running
-            </div>
-            <div className="workspace-artifact-title">
-              {run.topic}
-            </div>
-            <ResearchModelBadge modelId={run.modelId} className="mt-2" />
-          </div>
-          <div className="flex flex-wrap items-center gap-3 text-[13px] text-fg-muted">
-            <span>
-              <strong className="text-fg">{doneCount}/{run.agents.length}</strong> done
-            </span>
-            <span>•</span>
-            <span>
-              <strong className="text-fg">{totalItems}</strong> items
-            </span>
-            <span>•</span>
-            <span>{Math.floor(elapsedSec / 60)}m {elapsedSec % 60}s</span>
-          </div>
-        </div>
-        <div className="h-2 bg-bg-secondary rounded-full overflow-hidden">
-          <motion.div
-            className={cn(
-              "h-full rounded-full",
-              progressPct === 100 ? "bg-success" : "bg-primary",
-            )}
-            initial={{ width: 0 }}
-            animate={{ width: `${progressPct}%` }}
-            transition={{ duration: 0.4 }}
-          />
-        </div>
-      </div>
-
-      <div className="p-4 space-y-2 max-h-[500px] overflow-y-auto">
-        {run.agents.map((agent) => {
-          const itemsCount = agent.result?.itemsCount ?? 0;
-          const fallback = agent.result?.fallbackUsed;
-          const tiktokFacts = agent.result?.tiktokSignalFacts;
-          return (
-            <div
-              key={agent.id}
-              className={cn(
-                "workspace-list-card transition-colors",
-                agent.status === "running"
-                  ? "border-primary/30 bg-primary-muted/10"
-                  : agent.status === "error"
-                    ? "border-error/30 bg-error-muted/20"
-                    : "border-line",
-              )}
-            >
-              <div className="flex items-start gap-3">
-                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] bg-[var(--workspace-inset)] text-sm">
-                  {agent.emoji}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="workspace-list-card-title">{agent.name}</div>
-                    <span
-                      className={cn(
-                        "text-xs px-1.5 py-0.5 rounded font-medium",
-                        STATUS_COLOR[agent.status],
-                      )}
-                    >
-                      {STATUS_LABEL[agent.status]}
-                    </span>
-                    {fallback && (
-                      <span className="text-xs px-1.5 py-0.5 rounded bg-warning-muted text-warning font-medium">
-                        via {SOURCE_LABELS[fallback]} fallback
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-xs text-fg-muted mt-0.5">
-                    {SOURCE_LABELS[agent.sourceId]} · {agent.focus}
-                  </div>
-                  {agent.status === "done" && itemsCount > 0 && (
-                    <div className="text-xs text-fg-muted mt-1">
-                      {itemsCount} item{itemsCount > 1 ? "s" : ""} fetched
-                      {agent.result?.durationMs &&
-                        ` in ${(agent.result.durationMs / 1000).toFixed(1)}s`}
-                    </div>
-                  )}
-                  {agent.sourceId === "apify-tiktok" &&
-                    agent.status === "running" && (
-                      <div className="mt-2 rounded-md border border-line bg-bg-secondary/50 px-2.5 py-2 text-xs text-fg-secondary">
-                        Multi-pass collection: discovery → comments → creator
-                        baselines · $5 maximum actor charges
-                      </div>
-                    )}
-                  {agent.sourceId === "apify-tiktok" && tiktokFacts && (
-                    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                      <span className="rounded-full bg-primary-muted px-2 py-0.5 font-medium text-primary">
-                        {tiktokFacts.evidenceLevel} attention signal
-                      </span>
-                      <span className="text-fg-muted">
-                        {tiktokFacts.videosObserved} videos ·{" "}
-                        {tiktokFacts.independentCreators} creators
-                      </span>
-                      {(tiktokFacts.partial ||
-                        !tiktokFacts.nativeMetricsAvailable) && (
-                        <span className="rounded-full bg-warning-muted px-2 py-0.5 font-medium text-warning">
-                          {tiktokFacts.nativeMetricsAvailable
-                            ? "Partial enrichment"
-                            : "Native metrics unavailable"}
-                        </span>
-                      )}
-                    </div>
-                  )}
-                  {agent.sourceId === "apify-tiktok" &&
-                    agent.result?.warnings &&
-                    agent.result.warnings.length > 0 && (
-                      <ul className="mt-2 space-y-1 text-xs text-warning">
-                        {agent.result.warnings.slice(0, 3).map((warning) => (
-                          <li key={warning}>⚠ {warning}</li>
-                        ))}
-                      </ul>
-                    )}
-                  {agent.status === "error" && agent.result?.error && (
-                    <div className="mt-1 break-words text-xs text-error">
-                      {agent.result.error}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-bg-secondary/30 p-3">
-        <div className="text-xs text-fg-muted">
+    <div className="space-y-2">
+      <ResearchThemeBoard
+        phase={run.status === "done" || run.status === "partial" ? "completed" : "running"}
+        themes={themes}
+        stats={{
+          results: countFoundResults(themes),
+          sources: `${doneCount}/${run.agents.length} sources`,
+          duration: `${Math.floor(elapsedSec / 60)}m ${elapsedSec % 60}s`,
+        }}
+      />
+      {tiktokRunning ? (
+        <p className="research-board-meta px-1">
+          Multi-pass collection: discovery → comments → creator baselines · $5
+          maximum actor charges
+        </p>
+      ) : null}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+        <p className="research-board-meta">
           You can navigate away — the run continues in the background.
-        </div>
+        </p>
         <button
+          type="button"
           onClick={handleCancel}
           disabled={cancelling}
           className="workspace-btn-danger disabled:opacity-60"
@@ -368,9 +218,9 @@ export function ResearchRunning({
           {cancelling ? (
             <Icons.loading className="w-3 h-3 animate-spin" />
           ) : null}
-          ⛔ Cancel run
+          Cancel run
         </button>
       </div>
-    </motion.div>
+    </div>
   );
 }

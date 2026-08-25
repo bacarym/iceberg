@@ -134,6 +134,104 @@ describe("project-store — project model", () => {
   );
 });
 
+describe("project-store — import project", () => {
+  beforeEach(() => {
+    resetStore();
+  });
+
+  it("inserts an exported project and selects it", () => {
+    const incoming = {
+      id: "msokd6nnagm",
+      name: "Friendship breakup app",
+      currentPhase: "solution" as const,
+      phases: {
+        ideation: "completed" as const,
+        research: "completed" as const,
+        solution: "current" as const,
+      },
+      document: {
+        id: "doc_1",
+        projectName: "Friendship breakup app",
+        createdAt: "2026-04-01T10:00:00.000Z",
+        updatedAt: "2026-08-25T10:00:00.000Z",
+        sections: [],
+      },
+      messages: [
+        {
+          id: "m1",
+          role: "user" as const,
+          content: "hello",
+          timestamp: "2026-08-25T10:00:00.000Z",
+          phase: "ideation" as const,
+        },
+      ],
+      createdAt: "2026-04-01T10:00:00.000Z",
+      updatedAt: "2026-08-25T10:00:00.000Z",
+    };
+
+    const id = useProjectStore.getState().importProject(incoming);
+    const project = useProjectStore.getState().projects[0];
+
+    expect(id).toBe("msokd6nnagm");
+    expect(useProjectStore.getState().currentProjectId).toBe("msokd6nnagm");
+    expect(project.name).toBe("Friendship breakup app");
+    expect(project.createdAt).toBeInstanceOf(Date);
+    expect(project.messages[0].timestamp).toBeInstanceOf(Date);
+    expect(useProjectStore.getState().welcomeAttemptedProjectIds).toContain(
+      "msokd6nnagm",
+    );
+  });
+
+  it("replaces an existing project with the same id", () => {
+    useProjectStore.getState().importProject({
+      id: "msokd6nnagm",
+      name: "Old name",
+      currentPhase: "ideation",
+      phases: {
+        ideation: "current",
+        research: "locked",
+        solution: "locked",
+      },
+      document: {
+        id: "doc_1",
+        projectName: "Old name",
+        createdAt: new Date("2026-04-01T10:00:00.000Z"),
+        updatedAt: new Date("2026-04-01T10:00:00.000Z"),
+        sections: [],
+      },
+      messages: [],
+      createdAt: new Date("2026-04-01T10:00:00.000Z"),
+      updatedAt: new Date("2026-04-01T10:00:00.000Z"),
+    });
+
+    useProjectStore.getState().importProject({
+      id: "msokd6nnagm",
+      name: "Friendship breakup app",
+      currentPhase: "solution",
+      phases: {
+        ideation: "completed",
+        research: "completed",
+        solution: "current",
+      },
+      document: {
+        id: "doc_1",
+        projectName: "Friendship breakup app",
+        createdAt: new Date("2026-04-01T10:00:00.000Z"),
+        updatedAt: new Date("2026-08-25T10:00:00.000Z"),
+        sections: [],
+      },
+      messages: [],
+      createdAt: new Date("2026-04-01T10:00:00.000Z"),
+      updatedAt: new Date("2026-08-25T10:00:00.000Z"),
+    });
+
+    expect(useProjectStore.getState().projects).toHaveLength(1);
+    expect(useProjectStore.getState().projects[0].name).toBe(
+      "Friendship breakup app",
+    );
+  });
+});
+
 describe("project-store — model request forwarding", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
   const originalFetch = globalThis.fetch;

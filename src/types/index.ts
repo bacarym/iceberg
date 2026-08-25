@@ -37,7 +37,7 @@ export interface DocumentUpdate {
 export interface MessageMetadata {
   researchTask?: ResearchTask;
   documentUpdate?: DocumentUpdate;
-  type?: "bridge" | "research-recap";
+  type?: "bridge" | "research-recap" | "research-plan";
 }
 
 // Research types
@@ -368,6 +368,8 @@ export interface PlannedAgent {
   focus: string;
   sourceParamsOverride?: Record<string, unknown>;
   tiktokQueryPlan?: TikTokQueryPlan;
+  themeId?: string;
+  themeTitle?: string;
   status: AgentRunStatus;
   result?: AgentRunResult;
   addedAt: string;

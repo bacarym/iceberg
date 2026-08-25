@@ -9,6 +9,13 @@ import { ChatInput } from "./chat-input";
 import { ResearchPlanEditor } from "./research-plan-editor";
 import { ResearchRunning } from "./research-running";
 import { ResearchSummary } from "./research-summary";
+import { ResearchThemeBoard } from "./research-theme-board";
+import {
+  announceThemedPlan,
+  formatPlanForRevision,
+  themesFromAgents,
+} from "@/lib/research/theme-agents";
+import { formatDuration } from "@/lib/research/cost-estimator";
 import { SolutionProgress } from "./solution-progress";
 import { SolutionFinale } from "./solution-finale";
 import { BriefPreview } from "./brief-preview";
@@ -82,6 +89,7 @@ export function ChatPanel({
   const [planError, setPlanError] = useState<string | null>(null);
   const startRunInFlightRef = useRef(false);
   const [isStartingRun, setIsStartingRun] = useState(false);
+  const [completedRun, setCompletedRun] = useState<ResearchRun | null>(null);
   
   const {
     getCurrentProject,
@@ -91,6 +99,9 @@ export function ChatPanel({
     updateDocumentByTitleForProject,
     getResearchReport,
     setResearchReport,
+    createResearchRun,
+    updateResearchRun,
+    getLatestRun,
     getSolutionState,
     setBriefForProject,
     getBrief,
@@ -317,9 +328,13 @@ export function ChatPanel({
   };
 
   // ─── Research v2 Plan Editor flow ────────────────────────────────────
-  const generatePlan = async (mode: "quick" | "deep" = "deep") => {
+  const generatePlan = async (
+    mode: "quick" | "deep" = "deep",
+    revision?: { instruction: string; previous: ResearchRun },
+  ) => {
     const p = getCurrentProject();
     if (!p) return;
+    const previousDraft = draftRun;
     setPlanError(null);
     try {
       let requestModelId;
@@ -333,13 +348,16 @@ export function ChatPanel({
       const { researchTopic: rt, fullContext: fc } = getQualificationData();
       setPlanPhase("planning");
       const images = await loadRecentImagesForApi(p.messages);
+      const context = revision
+        ? `${fc}\n\nCURRENT THEMED PLAN:\n${formatPlanForRevision(revision.previous)}\n\nRevise this plan according to the user request. Keep themed sub-agents.\nUSER REQUEST: ${revision.instruction}`
+        : fc;
       const res = await fetch("/api/research/plan", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           projectId: p.id,
           topic: rt || p.name,
-          context: fc,
+          context,
           mode,
           modelId: requestModelId,
           images,
@@ -352,10 +370,29 @@ export function ChatPanel({
       const data = (await res.json()) as { run: ResearchRun };
       setDraftRun(data.run);
       setPlanPhase("editor");
+      useProjectStore.getState().addMessage(
+        "assistant",
+        announceThemedPlan(themesFromAgents(data.run.agents)),
+        { type: "research-plan" },
+      );
     } catch (err) {
       setPlanError((err as Error).message);
+      if (revision && previousDraft) {
+        setDraftRun(previousDraft);
+        setPlanPhase("editor");
+        return;
+      }
       setPlanPhase("error");
     }
+  };
+
+  const reviseDraftFromChat = async (instruction: string) => {
+    if (!draftRun) return;
+    useProjectStore.getState().addMessage("user", instruction);
+    await generatePlan(draftRun.mode, {
+      instruction,
+      previous: draftRun,
+    });
   };
 
   const startRun = async (run: ResearchRun) => {
@@ -386,6 +423,7 @@ export function ChatPanel({
       setRunningRunId(run.id);
       setInitialRunningRun({ ...requestRun, status: "running" });
       setPlanPhase("running");
+      createResearchRun({ ...requestRun, status: "running" });
     } catch (err) {
       setPlanError((err as Error).message);
       setPlanPhase("error");
@@ -428,6 +466,8 @@ export function ChatPanel({
       setPlanPhase("idle");
       return;
     }
+    setCompletedRun(run);
+    updateResearchRun(run.id, run);
     if (run.report) {
       setResearchReport(run.report);
       updateDocumentByTitle("Research Report", [
@@ -563,7 +603,7 @@ export function ChatPanel({
                   <div className="text-center">
                     <div className="workspace-artifact-title">Ready to validate this problem?</div>
                     <p className="workspace-card-copy mt-1 text-fg-muted">
-                      We&apos;ll propose a plan across Reddit, X, YouTube, Hacker News, Product Hunt and the web. You can edit every agent before running.
+                      We&apos;ll propose themed sub-agents across Reddit, X, YouTube, Hacker News, Product Hunt and the web. You can change how many results each source collects before launching.
                     </p>
                   </div>
                   <button
@@ -632,7 +672,20 @@ export function ChatPanel({
         {/* Research Summary - shows after research is complete */}
         {currentPhase === "research" && researchCompleted && savedReport && (
           <div className="workspace-thread-block">
-            <div className="min-w-0">
+            <div className="min-w-0 space-y-4">
+              {(completedRun ?? getLatestRun()) && (
+                <ResearchThemeBoard
+                  phase="completed"
+                  themes={themesFromAgents((completedRun ?? getLatestRun())!.agents)}
+                  stats={{
+                    results: savedReport.stats.totalSources,
+                    sources: `${savedReport.stats.agentCount} sources`,
+                    duration: formatDuration(
+                      Math.max(1, Math.round(savedReport.stats.totalTimeMs / 1000)),
+                    ),
+                  }}
+                />
+              )}
               <ResearchSummary
                 title={savedReport.title || "Research Complete"}
                 insights={savedReport.insights || []}
@@ -782,7 +835,18 @@ export function ChatPanel({
       {/* Input */}
       <ChatInput
         key={retryDraft?.requestId ?? 0}
-        onSend={onSendMessage}
+        onSend={(content, attachments) => {
+          if (
+            currentPhase === "research" &&
+            planPhase === "editor" &&
+            draftRun &&
+            content.trim()
+          ) {
+            void reviseDraftFromChat(content.trim());
+            return;
+          }
+          onSendMessage(content, attachments);
+        }}
         modelId={resolveAppModelId(project?.modelId)}
         onModelChange={setProjectModel}
         isLoading={isLoading}

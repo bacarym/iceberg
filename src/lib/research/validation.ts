@@ -361,6 +361,12 @@ export function getPlannedAgentValidationError(
   ) {
     return "Research agent sourceParamsOverride must be an object.";
   }
+  if (value.themeId !== undefined && !isNonEmptyString(value.themeId)) {
+    return "Research agent themeId must be a non-empty string.";
+  }
+  if (value.themeTitle !== undefined && !isNonEmptyString(value.themeTitle)) {
+    return "Research agent themeTitle must be a non-empty string.";
+  }
   if (
     value.tiktokQueryPlan !== undefined &&
     !isValidTikTokQueryPlan(value.tiktokQueryPlan)

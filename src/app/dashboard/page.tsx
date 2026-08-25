@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  type ChangeEvent,
   useCallback,
   useEffect,
   useRef,
@@ -18,17 +19,24 @@ import {
   type AppModelId,
 } from "@/lib/llm/models";
 import type { Phase } from "@/types";
+import {
+  downloadProjectTransfer,
+  extractProjectsFromTransfer,
+} from "@/lib/project-transfer";
 
 export default function DashboardPage() {
   const router = useRouter();
-  const { projects, createProject, deleteProject } = useProjectStore();
+  const { projects, createProject, deleteProject, importProject } =
+    useProjectStore();
   const [showNewProjectModal, setShowNewProjectModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState<string | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
   const [newProjectName, setNewProjectName] = useState("");
   const [newProjectModel, setNewProjectModel] =
     useState<AppModelId>(DEFAULT_APP_MODEL_ID);
   const newProjectDialogRef = useRef<HTMLDivElement>(null);
   const newProjectOpenerRef = useRef<HTMLButtonElement>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
   const mounted = useSyncExternalStore(
     () => () => undefined,
     () => true,
@@ -98,6 +106,28 @@ export default function DashboardPage() {
   const handleDeleteProject = (projectId: string) => {
     deleteProject(projectId);
     setShowDeleteModal(null);
+  };
+
+  const handleImportFile = async (
+    event: ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+
+    try {
+      const parsed = JSON.parse(await file.text()) as unknown;
+      const incoming = extractProjectsFromTransfer(parsed);
+      const lastId = incoming.map((project) => importProject(project)).at(-1);
+      setImportError(null);
+      if (lastId) router.push(`/app/${lastId}`);
+    } catch (error) {
+      setImportError(
+        error instanceof Error
+          ? error.message
+          : "This file is not a valid Iceberg project export.",
+      );
+    }
   };
 
   const getPhaseConfig = (phase: Phase) => {
@@ -174,15 +204,37 @@ export default function DashboardPage() {
                 ? "Start exploring problems worth solving"
                 : `${projects.length} exploration${projects.length > 1 ? "s" : ""}`}
             </p>
+            {importError && (
+              <p className="mt-2 text-sm text-[var(--workspace-danger)]" role="alert">
+                {importError}
+              </p>
+            )}
           </div>
-          <button
-            type="button"
-            onClick={openNewProjectModal}
-            className="workspace-btn-primary"
-          >
-            <Icons.plus className="h-4 w-4" />
-            New Project
-          </button>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <input
+              ref={importInputRef}
+              type="file"
+              accept="application/json,.json"
+              className="sr-only"
+              onChange={handleImportFile}
+            />
+            <button
+              type="button"
+              onClick={() => importInputRef.current?.click()}
+              className="workspace-btn-secondary"
+            >
+              <Icons.upload className="h-4 w-4" />
+              Import
+            </button>
+            <button
+              type="button"
+              onClick={openNewProjectModal}
+              className="workspace-btn-primary"
+            >
+              <Icons.plus className="h-4 w-4" />
+              New Project
+            </button>
+          </div>
         </header>
 
         {/* Content */}
@@ -273,17 +325,30 @@ export default function DashboardPage() {
                       </div>
                     </Link>
 
-                    <button
-                      type="button"
-                      onClick={(event) => {
-                        event.preventDefault();
-                        setShowDeleteModal(project.id);
-                      }}
-                      aria-label={`Delete ${project.name}`}
-                      className="workspace-icon-button absolute top-3 right-3 z-10 opacity-0 group-hover:opacity-100"
-                    >
-                      <Icons.close className="h-3.5 w-3.5" />
-                    </button>
+                    <div className="absolute top-3 right-3 z-10 flex gap-1 opacity-0 group-hover:opacity-100">
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.preventDefault();
+                          downloadProjectTransfer(project);
+                        }}
+                        aria-label={`Export ${project.name}`}
+                        className="workspace-icon-button"
+                      >
+                        <Icons.download className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.preventDefault();
+                          setShowDeleteModal(project.id);
+                        }}
+                        aria-label={`Delete ${project.name}`}
+                        className="workspace-icon-button"
+                      >
+                        <Icons.close className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </motion.div>
                 );
               })}

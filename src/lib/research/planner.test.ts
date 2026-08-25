@@ -47,21 +47,71 @@ describe("planner", () => {
     );
   }
 
-  it("produces a valid ResearchRun draft with agents from catalog", async () => {
+  function webTheme(id = "web", title = "Broader web evidence") {
+    return {
+      id,
+      title,
+      focus: title,
+      sources: [
+        {
+          agentDefId: "generic-web",
+          query: "creator workflow complaints",
+          focus: "repeated workflow pain",
+          maxItems: 10,
+          tiktokQueries: null,
+        },
+      ],
+    };
+  }
+
+  function hnTheme() {
+    return {
+      id: "hn",
+      title: "Hacker News threads",
+      focus: "Forum debate",
+      sources: [
+        {
+          agentDefId: "hn-discussions",
+          query: "budgeting apps",
+          focus: "HN debate",
+          maxItems: 15,
+          tiktokQueries: null,
+        },
+      ],
+    };
+  }
+
+  it("produces a themed ResearchRun draft with catalog sources and maxItems", async () => {
     mockGeminiResponse(
       JSON.stringify({
-        selected: [
+        themes: [
           {
-            agentDefId: "reddit-complaints",
-            query: "Ledger problems firmware",
-            focus: "firmware bug complaints",
-            tiktokQueries: null,
+            id: "firmware",
+            title: "Firmware pain",
+            focus: "People stuck on firmware bugs",
+            sources: [
+              {
+                agentDefId: "reddit-complaints",
+                query: "Ledger problems firmware",
+                focus: "firmware bug complaints",
+                maxItems: 40,
+                tiktokQueries: null,
+              },
+            ],
           },
           {
-            agentDefId: "generic-web",
-            query: "Ledger review 2024 issues",
-            focus: "third-party reviews",
-            tiktokQueries: null,
+            id: "reviews",
+            title: "Third-party reviews",
+            focus: "Independent write-ups",
+            sources: [
+              {
+                agentDefId: "generic-web",
+                query: "Ledger review 2024 issues",
+                focus: "third-party reviews",
+                maxItems: 15,
+                tiktokQueries: null,
+              },
+            ],
           },
         ],
       }),
@@ -79,6 +129,11 @@ describe("planner", () => {
     expect(run.agents).toHaveLength(2);
     expect(run.agents[0].agentDefId).toBe("reddit-complaints");
     expect(run.agents[0].sourceId).toBe("apify-reddit");
+    expect(run.agents[0].themeId).toBe("firmware");
+    expect(run.agents[0].themeTitle).toBe("Firmware pain");
+    expect(run.agents[0].sourceParamsOverride?.maxItems).toBe(40);
+    expect(run.agents[1].themeId).toBe("reviews");
+    expect(run.agents[1].sourceParamsOverride?.maxItems).toBe(15);
     expect(run.estimatedCostUsd).toBeGreaterThan(0);
     expect(fetchMock.mock.calls[0][0]).toContain("gemini-3.5-flash");
     const request = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
@@ -87,17 +142,43 @@ describe("planner", () => {
     );
   });
 
+  it("clamps a source maxItems of 1001 down to 1000", async () => {
+    mockGeminiResponse(
+      JSON.stringify({
+        themes: [
+          {
+            id: "firmware",
+            title: "Firmware pain",
+            focus: "bugs",
+            sources: [
+              {
+                agentDefId: "reddit-complaints",
+                query: "Ledger problems",
+                focus: "complaints",
+                maxItems: 1001,
+                tiktokQueries: null,
+              },
+            ],
+          },
+          webTheme(),
+        ],
+      }),
+    );
+
+    const run = await generatePlan({
+      projectId: "p1",
+      topic: "Ledger",
+      mode: "quick",
+      modelId: "gemini-3.5-flash",
+    });
+
+    expect(run.agents[0].sourceParamsOverride?.maxItems).toBe(1000);
+  });
+
   it("persists an explicitly selected Luna model on the draft", async () => {
     mockOpenAiResponse(
       JSON.stringify({
-        selected: [
-          {
-            agentDefId: "generic-web",
-            query: "creator workflow complaints",
-            focus: "repeated workflow pain",
-            tiktokQueries: null,
-          },
-        ],
+        themes: [webTheme(), hnTheme()],
       }),
     );
 
@@ -120,14 +201,7 @@ describe("planner", () => {
   it("defaults a direct legacy planner call without modelId to Luna", async () => {
     mockOpenAiResponse(
       JSON.stringify({
-        selected: [
-          {
-            agentDefId: "generic-web",
-            query: "creator workflow complaints",
-            focus: "repeated workflow pain",
-            tiktokQueries: null,
-          },
-        ],
+        themes: [webTheme(), hnTheme()],
       }),
     );
 
@@ -160,12 +234,18 @@ describe("planner", () => {
   it("creates a stable five-lane query plan for TikTok in deep mode", async () => {
     mockGeminiResponse(
       JSON.stringify({
-        selected: [
+        themes: [
           {
-            agentDefId: "tiktok-signal-intelligence",
-            query: "applications budget tiktok",
-            focus: "Détecter les signaux d'intérêt pour les apps de budget",
-            tiktokQueries: [
+            id: "tiktok",
+            title: "TikTok attention",
+            focus: "Repeated creator signals",
+            sources: [
+              {
+                agentDefId: "tiktok-signal-intelligence",
+                query: "applications budget tiktok",
+                focus: "Détecter les signaux d'intérêt pour les apps de budget",
+                maxItems: 100,
+                tiktokQueries: [
               { lane: "pain", text: "problème budget application", language: "fr" },
               { lane: "desire", text: "je voudrais une app budget", language: "fr" },
               {
@@ -183,8 +263,11 @@ describe("planner", () => {
                 text: "app budget inutile arnaque",
                 language: "fr",
               },
+                ],
+              },
             ],
           },
+          hnTheme(),
         ],
       }),
     );
@@ -217,13 +300,22 @@ describe("planner", () => {
     ];
     mockGeminiResponse(
       JSON.stringify({
-        selected: [
+        themes: [
           {
-            agentDefId: "tiktok-signal-intelligence",
-            query: "x",
-            focus: "y",
-            tiktokQueries: duplicate,
+            id: "tiktok",
+            title: "TikTok",
+            focus: "signals",
+            sources: [
+              {
+                agentDefId: "tiktok-signal-intelligence",
+                query: "x",
+                focus: "y",
+                maxItems: 100,
+                tiktokQueries: duplicate,
+              },
+            ],
           },
+          hnTheme(),
         ],
       }),
     );
@@ -242,13 +334,22 @@ describe("planner", () => {
   it("rejects unknown agent ids instead of silently changing the source", async () => {
     mockGeminiResponse(
       JSON.stringify({
-        selected: [
+        themes: [
           {
-            agentDefId: "nonexistent-agent",
-            query: "x",
-            focus: "y",
-            tiktokQueries: null,
+            id: "bad",
+            title: "Bad",
+            focus: "bad",
+            sources: [
+              {
+                agentDefId: "nonexistent-agent",
+                query: "x",
+                focus: "y",
+                maxItems: 10,
+                tiktokQueries: null,
+              },
+            ],
           },
+          webTheme(),
         ],
       }),
     );
