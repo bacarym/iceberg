@@ -98,7 +98,12 @@ describe("brief-generator", () => {
       personas: [{ name: "N", description: "D", painPoints: [], goals: [] }],
       problemEvidence: { problem: "P", intensity: 7, mentions: 20, sources: 5 },
       solutionOverview: "Overview",
-      mvpFeatures: [{ id: "f1", title: "T", priority: "P0", description: "D" }],
+      mvpFeatures: Array.from({ length: 4 }, (_, index) => ({
+        id: `f${index}`,
+        title: `Feature ${index}`,
+        priority: index < 3 ? "P0" : "P1",
+        description: `Description ${index}`,
+      })),
       userFlows: [{ name: "Flow", steps: ["s1"] }],
       techStack: {
         frontend: "Next",
@@ -133,6 +138,28 @@ describe("brief-generator", () => {
       });
       expect(parseBriefJSON(missingPersonas, "p")).toBeNull();
     });
+
+    it.each([3, 9])(
+      "returns null when MVP feature count is %s",
+      (count) => {
+        const parsed = JSON.parse(validJSON) as {
+          mvpFeatures: unknown[];
+        };
+        parsed.mvpFeatures = parsed.mvpFeatures.slice(0, count);
+        while (parsed.mvpFeatures.length < count) {
+          parsed.mvpFeatures.push({
+            id: `extra-${parsed.mvpFeatures.length}`,
+            title: "Extra",
+            priority: "P2",
+            description: "Extra feature",
+          });
+        }
+
+        expect(
+          parseBriefJSON(JSON.stringify(parsed), "p"),
+        ).toBeNull();
+      },
+    );
 
     it("assigns id and generatedAt", () => {
       const result = parseBriefJSON(validJSON, "proj_1");

@@ -1,19 +1,44 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  putChatImage,
+  resetChatImageStoreForTests,
+} from "@/lib/chat-images";
 import { useProjectStore } from "./project-store";
-import type { AgentDefinition, Brief } from "@/types";
+import type {
+  AgentDefinition,
+  Backlog,
+  Brief,
+  ProductSpec,
+  SolutionState,
+} from "@/types";
 
 function resetStore() {
   useProjectStore.setState({
     projects: [],
     currentProjectId: null,
     isLoading: false,
+    loadingProjectIds: [],
+    chatErrorsByProject: {},
+    welcomeAttemptedProjectIds: [],
+    welcomePendingProjectIds: [],
     isSidebarCollapsed: false,
     isDocumentPanelCollapsed: false,
+    openDocumentSectionTitle: null,
     welcomeSent: false,
     topic: "",
     selectedProblem: null,
     userAgentCatalog: [],
   });
+}
+
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
 }
 
 const mockBrief: Brief = {
@@ -29,6 +54,1252 @@ const mockBrief: Brief = {
   techStack: { frontend: "", backend: "", database: "", hosting: "", thirdPartyApis: [], reasoning: "" },
   markdown: "# Brief\n",
 };
+
+describe("project-store — project model", () => {
+  beforeEach(() => {
+    resetStore();
+  });
+
+  it("defaults new projects to GPT-5.6 Luna Max", () => {
+    const id = useProjectStore.getState().createProject("Default model");
+    const project = useProjectStore
+      .getState()
+      .projects.find((candidate) => candidate.id === id);
+
+    expect(project?.modelId).toBe("gpt-5.6-luna");
+    expect(useProjectStore.getState().getProjectModel()).toBe("gpt-5.6-luna");
+  });
+
+  it("stores an explicitly selected model when creating a project", () => {
+    const id = useProjectStore
+      .getState()
+      .createProject("Creator workflows", "gemini-3.5-flash");
+    const project = useProjectStore
+      .getState()
+      .projects.find((candidate) => candidate.id === id);
+
+    expect(project?.modelId).toBe("gemini-3.5-flash");
+    expect(useProjectStore.getState().getProjectModel()).toBe(
+      "gemini-3.5-flash",
+    );
+  });
+
+  it("updates the current project model without changing other projects", () => {
+    const firstId = useProjectStore
+      .getState()
+      .createProject("First", "gemini-3.5-flash");
+    const secondId = useProjectStore
+      .getState()
+      .createProject("Second", "gemini-3.6-flash");
+
+    useProjectStore.getState().setProjectModel("gpt-5.6-luna");
+
+    const projects = useProjectStore.getState().projects;
+    expect(projects.find((project) => project.id === firstId)?.modelId).toBe(
+      "gemini-3.5-flash",
+    );
+    expect(projects.find((project) => project.id === secondId)?.modelId).toBe(
+      "gpt-5.6-luna",
+    );
+    expect(useProjectStore.getState().getProjectModel()).toBe("gpt-5.6-luna");
+  });
+
+  it("resolves a legacy missing model to Luna without mutating the project", () => {
+    const id = useProjectStore.getState().createProject("Legacy");
+    useProjectStore.setState((state) => ({
+      projects: state.projects.map((project) => {
+        if (project.id !== id) return project;
+        const { modelId, ...legacyProject } = project;
+        void modelId;
+        return legacyProject;
+      }),
+    }));
+
+    expect(useProjectStore.getState().getProjectModel()).toBe("gpt-5.6-luna");
+    expect(
+      "modelId" in useProjectStore.getState().projects[0],
+    ).toBe(false);
+  });
+
+  it.each([null, "corrupted-model"])(
+    "rejects an explicit invalid model when creating a project: %j",
+    (modelId) => {
+      expect(() =>
+        useProjectStore
+          .getState()
+          .createProject("Invalid model", modelId as never),
+      ).toThrow("Unsupported app model");
+      expect(useProjectStore.getState().projects).toEqual([]);
+    },
+  );
+});
+
+describe("project-store — model request forwarding", () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+  const originalFetch = globalThis.fetch;
+
+  function requestBody(callIndex = 0): Record<string, unknown> {
+    const [, init] = fetchMock.mock.calls[callIndex] as [string, RequestInit];
+    return JSON.parse(init.body as string) as Record<string, unknown>;
+  }
+
+  beforeEach(() => {
+    resetStore();
+    fetchMock = vi.fn();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    resetChatImageStoreForTests();
+    vi.restoreAllMocks();
+  });
+
+  it("forwards the selected project model to the welcome chat request", async () => {
+    useProjectStore
+      .getState()
+      .createProject("Creator workflows", "gemini-3.5-flash");
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ message: "Welcome to discovery." }),
+    );
+
+    await useProjectStore.getState().sendWelcomeMessage();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/chat");
+    expect(requestBody()).toMatchObject({
+      modelId: "gemini-3.5-flash",
+      messages: [],
+    });
+    expect(useProjectStore.getState().isLoading).toBe(false);
+  });
+
+  it("marks a failed welcome as attempted without adding an assistant message", async () => {
+    useProjectStore.getState().createProject("Creator workflows");
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ error: "Provider unavailable" }, { status: 502 }),
+    );
+
+    await useProjectStore.getState().sendWelcomeMessage();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(useProjectStore.getState().welcomeSent).toBe(true);
+    expect(
+      useProjectStore.getState().getChatErrorForProject()?.kind,
+    ).toBe("welcome");
+    expect(
+      useProjectStore.getState().getCurrentProject()?.messages,
+    ).toHaveLength(0);
+  });
+
+  it("does not automatically retry welcome after a failed attempt", async () => {
+    useProjectStore.getState().createProject("Creator workflows");
+    fetchMock.mockResolvedValue(
+      Response.json({ error: "Provider unavailable" }, { status: 502 }),
+    );
+
+    await useProjectStore.getState().sendWelcomeMessage();
+    await useProjectStore.getState().sendWelcomeMessage();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(useProjectStore.getState().welcomeSent).toBe(true);
+    expect(
+      useProjectStore.getState().getChatErrorForProject()?.kind,
+    ).toBe("welcome");
+  });
+
+  it("does not append a discovery welcome after messages exist, even if welcome flags reset", async () => {
+    const projectId = useProjectStore
+      .getState()
+      .createProject("Creator workflows");
+    useProjectStore
+      .getState()
+      .addMessageToProject(projectId, "user", "Give me functional screens.");
+    useProjectStore.setState({
+      welcomeSent: false,
+      welcomeAttemptedProjectIds: [],
+    });
+
+    await useProjectStore.getState().sendWelcomeMessage();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(
+      useProjectStore.getState().getCurrentProject()?.messages.map(
+        (message) => message.content,
+      ),
+    ).toEqual(["Give me functional screens."]);
+  });
+
+  it("does not send a discovery welcome after leaving ideation", async () => {
+    useProjectStore.getState().createProject("Creator workflows");
+    useProjectStore.getState().setPhase("solution");
+    useProjectStore.setState({
+      welcomeSent: false,
+      welcomeAttemptedProjectIds: [],
+    });
+
+    await useProjectStore.getState().sendWelcomeMessage();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(
+      useProjectStore.getState().getCurrentProject()?.messages,
+    ).toEqual([]);
+  });
+
+  it("drops an in-flight discovery welcome after the project already has messages", async () => {
+    const projectId = useProjectStore
+      .getState()
+      .createProject("Creator workflows");
+    const pending = deferred<Response>();
+    fetchMock.mockImplementationOnce(() => pending.promise);
+
+    const request = useProjectStore.getState().sendWelcomeMessage();
+    useProjectStore.getState().setPhase("solution");
+    useProjectStore
+      .getState()
+      .addMessageToProject(projectId, "user", "Give me functional screens.");
+    pending.resolve(
+      Response.json({
+        message:
+          "I'll help you discover an idea that shows enough potential to pursue further.",
+      }),
+    );
+    await request;
+
+    expect(
+      useProjectStore.getState().getCurrentProject()?.messages.map(
+        (message) => message.content,
+      ),
+    ).toEqual(["Give me functional screens."]);
+  });
+
+  it("persists welcome attempts so a store reload cannot re-welcome", async () => {
+    const projectId = useProjectStore
+      .getState()
+      .createProject("Creator workflows");
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ message: "Welcome to discovery." }),
+    );
+
+    await useProjectStore.getState().sendWelcomeMessage();
+
+    const persisted = JSON.parse(
+      localStorage.getItem("iceberg-storage") ?? "{}",
+    ) as { state?: { welcomeAttemptedProjectIds?: string[] } };
+    expect(persisted.state?.welcomeAttemptedProjectIds).toContain(projectId);
+  });
+
+  it("performs exactly one additional explicit welcome retry", async () => {
+    useProjectStore.getState().createProject("Creator workflows");
+    fetchMock
+      .mockResolvedValueOnce(
+        Response.json({ error: "Provider unavailable" }, { status: 502 }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ message: "Welcome after retry." }),
+      );
+
+    await useProjectStore.getState().sendWelcomeMessage();
+    await useProjectStore.getState().retryWelcomeMessage();
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(useProjectStore.getState().getChatErrorForProject()).toBeNull();
+    expect(
+      useProjectStore.getState().getCurrentProject()?.messages.map(
+        (message) => message.content,
+      ),
+    ).toEqual(["Welcome after retry."]);
+  });
+
+  it("forwards the selected project model to an ordinary chat request", async () => {
+    useProjectStore
+      .getState()
+      .createProject("Creator workflows", "gemini-3.6-flash");
+    fetchMock.mockResolvedValueOnce(
+      Response.json({
+        message: "Which creator workflow matters most?",
+        documentUpdates: [],
+      }),
+    );
+
+    await useProjectStore
+      .getState()
+      .processUserMessage("I want to help video creators.");
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/chat");
+    expect(requestBody().modelId).toBe("gemini-3.6-flash");
+    expect(useProjectStore.getState().isLoading).toBe(false);
+  });
+
+  it("forwards stored screenshot bytes on chat and restores them on retry", async () => {
+    useProjectStore
+      .getState()
+      .createProject("Creator workflows", "gpt-5.6-luna");
+    await putChatImage({
+      id: "shot-1",
+      mimeType: "image/png",
+      name: "checkout.png",
+      bytes: new Uint8Array([1, 2, 3]).buffer,
+    });
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ error: "Provider unavailable" }, { status: 502 }),
+    );
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    const attachments = [
+      { id: "shot-1", mimeType: "image/png" as const, name: "checkout.png" },
+    ];
+    await useProjectStore
+      .getState()
+      .processUserMessage("What do you think?", attachments);
+
+    const sent = requestBody();
+    expect(sent.messages).toEqual([
+      {
+        role: "user",
+        content: "What do you think?",
+        images: [
+          {
+            mimeType: "image/png",
+            data: btoa(String.fromCharCode(1, 2, 3)),
+          },
+        ],
+      },
+    ]);
+    const persisted = JSON.parse(
+      localStorage.getItem("iceberg-storage") ?? "{}",
+    ) as { state?: { projects?: Array<{ messages?: Array<Record<string, unknown>> }> } };
+    const persistedJson = JSON.stringify(persisted);
+    expect(persistedJson).toContain("shot-1");
+    expect(persistedJson).not.toContain(btoa(String.fromCharCode(1, 2, 3)));
+
+    const retry = useProjectStore.getState().prepareChatRetry();
+    expect(retry).toEqual({
+      content: "What do you think?",
+      attachments,
+    });
+  });
+
+  it("forwards the selected project model to Solution analysis", async () => {
+    useProjectStore
+      .getState()
+      .createProject("Creator workflows", "gpt-5.6-luna");
+    useProjectStore.getState().setPhase("solution");
+    fetchMock.mockResolvedValueOnce(
+      Response.json({
+        message: "Let's define the paying customer.",
+        state: {
+          currentLevel: 1,
+          levels: [],
+          isComplete: false,
+        },
+        analysis: {
+          isAllComplete: false,
+          productSpec: null,
+        },
+      }),
+    );
+
+    await useProjectStore.getState().processUserMessage("I'm ready.");
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/solution/analyze");
+    expect(requestBody().modelId).toBe("gpt-5.6-luna");
+    expect(useProjectStore.getState().isLoading).toBe(false);
+  });
+
+  it("forwards the product spec and brief after solution is complete", async () => {
+    const productSpec: ProductSpec = {
+      strategy: {
+        customer: "Creators",
+        problem: "Repurposing takes too long",
+        businessModel: "SaaS",
+        successMetric: "Hours saved",
+      },
+      userExperience: {
+        trigger: "After upload",
+        format: "Web app",
+        tracking: "Account-based",
+      },
+      coreMechanics: {
+        flow: "Upload then generate",
+        logic: "Adapt to each channel",
+        inputs: "Source video",
+      },
+      resultsAndTrust: {
+        display: "Preview grid",
+        trustElements: "Editable drafts",
+        alternatives: "Regenerate",
+        cta: "Export",
+      },
+      measurement: {
+        keyMetrics: "Hours saved",
+        attribution: "Usage analytics",
+        roiProof: "Before/after comparison",
+      },
+    };
+    const projectId = useProjectStore
+      .getState()
+      .createProject("Creator workflows", "gpt-5.6-luna");
+    useProjectStore.getState().setPhase("solution");
+    useProjectStore.getState().setProductSpec(productSpec);
+    useProjectStore.getState().setSolutionState({
+      currentLevel: 5,
+      levels: [],
+      isComplete: true,
+    });
+    useProjectStore.getState().setBrief({
+      ...mockBrief,
+      projectId,
+      markdown: "# Brief\nWaitlist first.",
+    });
+    fetchMock.mockResolvedValueOnce(
+      Response.json({
+        message: "Here are the journeys.",
+        state: {
+          currentLevel: 5,
+          levels: [],
+          isComplete: true,
+        },
+        analysis: {
+          isAllComplete: true,
+          productSpec,
+        },
+      }),
+    );
+
+    await useProjectStore
+      .getState()
+      .processUserMessage("Give me functional screen descriptions.");
+
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/solution/analyze");
+    expect(requestBody()).toMatchObject({
+      modelId: "gpt-5.6-luna",
+      productSpec,
+      briefMarkdown: "# Brief\nWaitlist first.",
+    });
+    expect(useProjectStore.getState().isLoading).toBe(false);
+  });
+
+  it("omits older screenshot bytes from a post-brief follow-up request", async () => {
+    const projectId = useProjectStore
+      .getState()
+      .createProject("Creator workflows", "gpt-5.6-luna");
+    await putChatImage({
+      id: "old-shot",
+      mimeType: "image/png",
+      name: "old.png",
+      bytes: new Uint8Array([1, 2, 3]).buffer,
+    });
+    useProjectStore.getState().setPhase("solution");
+    useProjectStore.getState().setSolutionState({
+      currentLevel: 5,
+      levels: [],
+      isComplete: true,
+    });
+    useProjectStore.getState().setBrief({
+      ...mockBrief,
+      projectId,
+      markdown: "# Brief\nWaitlist first.",
+    });
+    useProjectStore.getState().addMessageToProject(
+      projectId,
+      "user",
+      "Here is a screenshot.",
+    );
+    const firstId =
+      useProjectStore.getState().getCurrentProject()?.messages.at(-1)?.id;
+    useProjectStore.setState((state) => ({
+      projects: state.projects.map((project) =>
+        project.id === projectId
+          ? {
+              ...project,
+              messages: project.messages.map((message) =>
+                message.id === firstId
+                  ? {
+                      ...message,
+                      attachments: [
+                        {
+                          id: "old-shot",
+                          mimeType: "image/png" as const,
+                          name: "old.png",
+                        },
+                      ],
+                    }
+                  : message,
+              ),
+            }
+          : project,
+      ),
+    }));
+    fetchMock.mockResolvedValueOnce(
+      Response.json({
+        message: "Here are the journeys.",
+        state: { currentLevel: 5, levels: [], isComplete: true },
+        analysis: { isAllComplete: true, productSpec: null },
+      }),
+    );
+
+    await useProjectStore
+      .getState()
+      .processUserMessage("Give me functional screen descriptions.");
+
+    const body = requestBody() as {
+      messages: Array<{ content: string; images?: unknown[] }>;
+    };
+    expect(body.messages[0].images).toBeUndefined();
+    expect(body.messages.at(-1)?.content).toContain(
+      "Give me functional screen descriptions.",
+    );
+  });
+
+  it("resolves a legacy missing project model before forwarding", async () => {
+    const id = useProjectStore.getState().createProject("Legacy project");
+    useProjectStore.setState((state) => ({
+      projects: state.projects.map((project) => {
+        if (project.id !== id) return project;
+        const { modelId, ...legacyProject } = project;
+        void modelId;
+        return legacyProject;
+      }),
+    }));
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ message: "Legacy-compatible reply." }),
+    );
+
+    await useProjectStore.getState().sendWelcomeMessage();
+
+    expect(requestBody().modelId).toBe("gpt-5.6-luna");
+  });
+
+  it.each([null, "corrupted-model"])(
+    "blocks a welcome request for an explicit invalid project model: %j",
+    async (modelId) => {
+      const id = useProjectStore.getState().createProject("Corrupt welcome");
+      useProjectStore.setState((state) => ({
+        projects: state.projects.map((project) =>
+          project.id === id
+            ? { ...project, modelId: modelId as never }
+            : project,
+        ),
+      }));
+
+      await useProjectStore.getState().sendWelcomeMessage();
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(
+        useProjectStore.getState().getChatErrorForProject()?.kind,
+      ).toBe("welcome");
+      expect(
+        useProjectStore.getState().getCurrentProject()?.messages,
+      ).toEqual([]);
+    },
+  );
+
+  it.each([
+    { phase: "ideation" as const, modelId: null },
+    { phase: "ideation" as const, modelId: "corrupted-model" },
+    { phase: "solution" as const, modelId: null },
+    { phase: "solution" as const, modelId: "corrupted-model" },
+  ])(
+    "blocks a $phase request for an explicit invalid project model: $modelId",
+    async ({ phase, modelId }) => {
+      const id = useProjectStore.getState().createProject("Corrupt chat");
+      if (phase === "solution") {
+        useProjectStore.getState().setPhase("solution");
+      }
+      useProjectStore.setState((state) => ({
+        projects: state.projects.map((project) =>
+          project.id === id
+            ? { ...project, modelId: modelId as never }
+            : project,
+        ),
+      }));
+
+      await useProjectStore
+        .getState()
+        .processUserMessage("Keep this failed request retryable.");
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(
+        useProjectStore.getState().getCurrentProject()?.messages,
+      ).toEqual([
+        expect.objectContaining({
+          role: "user",
+          content: "Keep this failed request retryable.",
+        }),
+      ]);
+      expect(
+        useProjectStore.getState().getChatErrorForProject()?.kind,
+      ).toBe("message");
+    },
+  );
+
+  it("keeps the user message without any fake assistant output on chat error", async () => {
+    useProjectStore
+      .getState()
+      .createProject("Creator workflows", "gpt-5.6-luna");
+    fetchMock.mockResolvedValueOnce(
+      Response.json(
+        {
+          error: "The selected model returned an incomplete response.",
+          message: "provider partial text",
+        },
+        { status: 502 },
+      ),
+    );
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    await useProjectStore.getState().processUserMessage("Help me explore.");
+
+    const messages =
+      useProjectStore.getState().getCurrentProject()?.messages ?? [];
+    expect(messages.some((message) => message.content === "provider partial text"))
+      .toBe(false);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatchObject({
+      role: "user",
+      content: "Help me explore.",
+    });
+    expect(useProjectStore.getState().getChatErrorForProject()?.message).toBe(
+      "I couldn't finish that answer. Retry to try again.",
+    );
+    expect(useProjectStore.getState().isLoading).toBe(false);
+  });
+
+  it("keeps only the user message and exposes a project error on Solution error", async () => {
+    useProjectStore
+      .getState()
+      .createProject("Creator workflows", "gpt-5.6-luna");
+    useProjectStore.getState().setPhase("solution");
+    fetchMock.mockResolvedValueOnce(
+      Response.json(
+        { error: "The selected model returned invalid output." },
+        { status: 502 },
+      ),
+    );
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    await useProjectStore.getState().processUserMessage("Define the product.");
+
+    const project = useProjectStore.getState().getCurrentProject();
+    expect(project?.messages).toHaveLength(1);
+    expect(project?.messages[0]).toMatchObject({
+      role: "user",
+      content: "Define the product.",
+    });
+    expect(project?.solutionState).toBeUndefined();
+    expect(useProjectStore.getState().getChatErrorForProject()?.message).toBe(
+      "I couldn't finish that answer. Retry to try again.",
+    );
+    expect(useProjectStore.getState().isLoading).toBe(false);
+  });
+
+  it("atomically prepares only the final failed user message for retry", () => {
+    useProjectStore.getState().createProject("Creator workflows");
+    useProjectStore.getState().addMessage("assistant", "Earlier context.");
+    useProjectStore.getState().addMessage("user", "Failed message.");
+    const failedMessageId =
+      useProjectStore.getState().getCurrentProject()?.messages.at(-1)?.id ??
+      null;
+    const projectId =
+      useProjectStore.getState().currentProjectId ?? "missing-project";
+    useProjectStore.setState({
+      chatErrorsByProject: {
+        [projectId]: {
+          message: "Retry available",
+          kind: "message",
+          failedMessageId,
+        },
+      },
+    });
+
+    const retryContent = useProjectStore.getState().prepareChatRetry();
+
+    expect(retryContent).toEqual({ content: "Failed message." });
+    expect(useProjectStore.getState().getChatErrorForProject()).toBeNull();
+    expect(
+      useProjectStore.getState().getCurrentProject()?.messages.map((message) => ({
+        role: message.role,
+        content: message.content,
+      })),
+    ).toEqual([{ role: "assistant", content: "Earlier context." }]);
+  });
+
+  it("removes only the failed message when later history exists", () => {
+    useProjectStore.getState().createProject("Creator workflows");
+    useProjectStore.getState().addMessage("user", "Earlier user message.");
+    const failedMessageId =
+      useProjectStore.getState().getCurrentProject()?.messages.at(-1)?.id ??
+      null;
+    useProjectStore.getState().addMessage("assistant", "Latest response.");
+    const projectId =
+      useProjectStore.getState().currentProjectId ?? "missing-project";
+    useProjectStore.setState({
+      chatErrorsByProject: {
+        [projectId]: {
+          message: "Stale error",
+          kind: "message",
+          failedMessageId,
+        },
+      },
+    });
+    const retryContent = useProjectStore.getState().prepareChatRetry();
+
+    expect(retryContent).toEqual({ content: "Earlier user message." });
+    expect(useProjectStore.getState().getChatErrorForProject()).toBeNull();
+    expect(
+      useProjectStore.getState().getCurrentProject()?.messages.map(
+        (message) => message.content,
+      ),
+    ).toEqual(["Latest response."]);
+  });
+
+  it("does not delete history when there is no chat error", () => {
+    useProjectStore.getState().createProject("Creator workflows");
+    useProjectStore.getState().addMessage("user", "Healthy message.");
+    const before = useProjectStore.getState().getCurrentProject()?.messages;
+
+    const retryContent = useProjectStore.getState().prepareChatRetry();
+
+    expect(retryContent).toBeNull();
+    expect(useProjectStore.getState().getCurrentProject()?.messages).toEqual(
+      before,
+    );
+  });
+
+  it("clears the project error at retry start and keeps the map out of persistence", async () => {
+    useProjectStore
+      .getState()
+      .createProject("Creator workflows", "gpt-5.6-luna");
+    const projectId =
+      useProjectStore.getState().currentProjectId ?? "missing-project";
+    useProjectStore.setState({
+      chatErrorsByProject: {
+        [projectId]: {
+          message: "Previous failure",
+          kind: "message",
+          failedMessageId: "transient-message-id",
+        },
+      },
+    });
+    let resolveRequest!: (response: Response) => void;
+    fetchMock.mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveRequest = resolve;
+        }),
+    );
+
+    const request = useProjectStore
+      .getState()
+      .processUserMessage("Retry this request.");
+
+    expect(useProjectStore.getState().getChatErrorForProject()).toBeNull();
+    const persisted = JSON.parse(
+      localStorage.getItem("iceberg-storage") ?? "{}",
+    ) as { state?: Record<string, unknown> };
+    expect(persisted.state).not.toHaveProperty("chatError");
+    expect(persisted.state).not.toHaveProperty("chatErrorKind");
+    expect(persisted.state).not.toHaveProperty("chatErrorMessageId");
+    expect(persisted.state).not.toHaveProperty("chatErrorsByProject");
+
+    await vi.waitFor(() => {
+      expect(fetchMock).toHaveBeenCalled();
+    });
+    resolveRequest(
+      Response.json({ message: "Successful retry.", documentUpdates: [] }),
+    );
+    await request;
+
+    expect(useProjectStore.getState().getChatErrorForProject()).toBeNull();
+    expect(
+      useProjectStore
+        .getState()
+        .getCurrentProject()
+        ?.messages.at(-1)?.content,
+    ).toBe("Successful retry.");
+  });
+});
+
+describe("project-store — project-targeted mutations", () => {
+  beforeEach(() => {
+    resetStore();
+  });
+
+  it("updates only the explicit project while another project is current", () => {
+    const projectAId = useProjectStore.getState().createProject("Project A");
+    const projectBId = useProjectStore.getState().createProject("Project B");
+    const backlog = {
+      id: "backlog-a",
+      projectId: projectAId,
+      generatedAt: "2026-08-21T12:00:00.000Z",
+      stories: [],
+    } as Backlog;
+    const solutionState = {
+      currentLevel: 5,
+      levels: [],
+      isComplete: true,
+    } as SolutionState;
+    const productSpec = {
+      strategy: {
+        customer: "Founders",
+        problem: "Slow validation",
+        businessModel: "SaaS",
+        successMetric: "Hours saved",
+      },
+      userExperience: {
+        trigger: "New idea",
+        format: "Web app",
+        tracking: "Project based",
+      },
+      coreMechanics: {
+        flow: "Describe then research",
+        logic: "Evidence synthesis",
+        inputs: "Founder context",
+      },
+      resultsAndTrust: {
+        display: "Report",
+        trustElements: "Sources",
+        alternatives: "Refine",
+        cta: "Build",
+      },
+      measurement: {
+        keyMetrics: "Validated problems",
+        attribution: "Project",
+        roiProof: "Time saved",
+      },
+    } as ProductSpec;
+
+    useProjectStore
+      .getState()
+      .addMessageToProject(projectAId, "assistant", "Targeted message.");
+    useProjectStore
+      .getState()
+      .setBriefForProject(projectAId, {
+        ...mockBrief,
+        projectId: projectAId,
+      });
+    useProjectStore.getState().setBacklogForProject(projectAId, backlog);
+    useProjectStore
+      .getState()
+      .updateDocumentByTitleForProject(projectAId, "Build Brief", [
+        { id: "brief-content", type: "text", value: "# Targeted brief" },
+      ]);
+    useProjectStore
+      .getState()
+      .setSolutionStateForProject(projectAId, solutionState);
+    useProjectStore
+      .getState()
+      .setProductSpecForProject(projectAId, productSpec);
+
+    const state = useProjectStore.getState();
+    const projectA = state.projects.find((project) => project.id === projectAId);
+    const projectB = state.projects.find((project) => project.id === projectBId);
+    expect(state.currentProjectId).toBe(projectBId);
+    expect(projectA?.messages.map((message) => message.content)).toEqual([
+      "Targeted message.",
+    ]);
+    expect(projectA?.brief?.projectId).toBe(projectAId);
+    expect(projectA?.backlog).toEqual(backlog);
+    expect(projectA?.solutionState).toEqual(solutionState);
+    expect(projectA?.productSpec).toEqual(productSpec);
+    expect(
+      projectA?.document.sections.find(
+        (section) => section.title === "Build Brief",
+      )?.content,
+    ).toEqual([
+      { id: "brief-content", type: "text", value: "# Targeted brief" },
+    ]);
+    expect(projectB?.messages).toEqual([]);
+    expect(projectB?.brief).toBeUndefined();
+    expect(projectB?.backlog).toBeUndefined();
+    expect(projectB?.solutionState).toBeUndefined();
+    expect(projectB?.productSpec).toBeUndefined();
+  });
+});
+
+describe("project-store — async project isolation", () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+  const originalFetch = globalThis.fetch;
+
+  function projectById(projectId: string) {
+    return useProjectStore
+      .getState()
+      .projects.find((project) => project.id === projectId);
+  }
+
+  function requestBody(): Record<string, unknown> {
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    return JSON.parse(init.body as string) as Record<string, unknown>;
+  }
+
+  beforeEach(() => {
+    resetStore();
+    fetchMock = vi.fn();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  it("applies a deferred chat response only to its originating project", async () => {
+    const projectAId = useProjectStore
+      .getState()
+      .createProject("Project A", "gemini-3.5-flash");
+    const projectBId = useProjectStore
+      .getState()
+      .createProject("Project B", "gpt-5.6-luna");
+    useProjectStore.getState().loadProject(projectAId);
+    const pending = deferred<Response>();
+    fetchMock.mockImplementationOnce(() => pending.promise);
+
+    const request = useProjectStore
+      .getState()
+      .processUserMessage("Explore the problem in A.");
+    useProjectStore.getState().setProjectModel("gemini-3.6-flash");
+    useProjectStore.getState().loadProject(projectBId);
+
+    expect(useProjectStore.getState().isLoading).toBe(false);
+    pending.resolve(
+      Response.json({
+        message: "Response for A.",
+        documentUpdates: [
+          {
+            title: "Target Audience",
+            content: [{ id: "content-a", type: "text", value: "Audience A" }],
+          },
+        ],
+        nextPhase: "research",
+      }),
+    );
+    await request;
+
+    expect(requestBody().modelId).toBe("gemini-3.5-flash");
+    expect(useProjectStore.getState().currentProjectId).toBe(projectBId);
+    expect(projectById(projectBId)?.messages).toEqual([]);
+    expect(projectById(projectBId)?.currentPhase).toBe("ideation");
+    expect(
+      projectById(projectBId)?.document.sections.flatMap(
+        (section) => section.content,
+      ),
+    ).toEqual([]);
+    expect(
+      projectById(projectAId)?.messages.map((message) => message.content),
+    ).toEqual(["Explore the problem in A.", "Response for A."]);
+    expect(projectById(projectAId)?.currentPhase).toBe("research");
+    expect(
+      projectById(projectAId)
+        ?.document.sections.find((section) => section.title === "Target Audience")
+        ?.content,
+    ).toEqual([{ id: "content-a", type: "text", value: "Audience A" }]);
+  });
+
+  it("keeps deferred Solution state, spec, document, and messages in project A", async () => {
+    const projectAId = useProjectStore
+      .getState()
+      .createProject("Project A", "gpt-5.6-luna");
+    useProjectStore.getState().setPhase("solution");
+    const projectBId = useProjectStore
+      .getState()
+      .createProject("Project B", "gemini-3.6-flash");
+    useProjectStore.getState().loadProject(projectAId);
+    const pending = deferred<Response>();
+    fetchMock.mockImplementationOnce(() => pending.promise);
+    const state = {
+      currentLevel: 5,
+      levels: [],
+      isComplete: true,
+    };
+    const productSpec = {
+      strategy: {
+        customer: "Founders",
+        problem: "Slow validation",
+        businessModel: "SaaS",
+        successMetric: "Hours saved",
+      },
+      userExperience: {
+        trigger: "New idea",
+        format: "Web app",
+        tracking: "Project based",
+      },
+      coreMechanics: {
+        flow: "Describe then research",
+        logic: "Evidence synthesis",
+        inputs: "Founder context",
+      },
+      resultsAndTrust: {
+        display: "Report",
+        trustElements: "Sources",
+        alternatives: "Refine",
+        cta: "Build",
+      },
+      measurement: {
+        keyMetrics: "Validated problems",
+        attribution: "Project",
+        roiProof: "Time saved",
+      },
+    };
+
+    const request = useProjectStore
+      .getState()
+      .processUserMessage("Complete solution A.");
+    useProjectStore.getState().loadProject(projectBId);
+    pending.resolve(
+      Response.json({
+        message: "Solution A complete.",
+        state,
+        analysis: { isAllComplete: true, productSpec },
+      }),
+    );
+    await request;
+
+    expect(useProjectStore.getState().currentProjectId).toBe(projectBId);
+    expect(projectById(projectBId)?.messages).toEqual([]);
+    expect(projectById(projectBId)?.solutionState).toBeUndefined();
+    expect(projectById(projectBId)?.productSpec).toBeUndefined();
+    expect(
+      projectById(projectAId)?.messages.map((message) => message.content),
+    ).toEqual(["Complete solution A.", "Solution A complete."]);
+    expect(projectById(projectAId)?.solutionState).toEqual(state);
+    expect(projectById(projectAId)?.productSpec).toEqual(productSpec);
+    expect(
+      projectById(projectAId)
+        ?.document.sections.find((section) => section.title === "Product Spec")
+        ?.content,
+    ).toHaveLength(1);
+  });
+
+  it("scopes a deferred error and retries only its exact failed message", async () => {
+    const projectAId = useProjectStore
+      .getState()
+      .createProject("Project A", "gemini-3.5-flash");
+    const projectBId = useProjectStore
+      .getState()
+      .createProject("Project B", "gpt-5.6-luna");
+    useProjectStore.getState().loadProject(projectAId);
+    const pending = deferred<Response>();
+    fetchMock.mockImplementationOnce(() => pending.promise);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    const request = useProjectStore
+      .getState()
+      .processUserMessage("Failed request from A.");
+    useProjectStore.getState().loadProject(projectBId);
+    pending.resolve(
+      Response.json({ error: "Provider unavailable" }, { status: 502 }),
+    );
+    await request;
+
+    expect(useProjectStore.getState().currentProjectId).toBe(projectBId);
+    expect(projectById(projectBId)?.messages).toEqual([]);
+    expect(
+      useProjectStore.getState().getChatErrorForProject(projectAId),
+    ).not.toBeNull();
+    expect(useProjectStore.getState().prepareChatRetry()).toBeNull();
+    expect(
+      useProjectStore.getState().getChatErrorForProject(projectAId),
+    ).not.toBeNull();
+
+    useProjectStore.getState().loadProject(projectAId);
+    const failedMessageId = projectById(projectAId)?.messages[0]?.id;
+    useProjectStore.getState().addMessage("assistant", "Later A context.");
+    expect(useProjectStore.getState().prepareChatRetry()).toEqual({
+      content: "Failed request from A.",
+    });
+    expect(
+      projectById(projectAId)?.messages.map((message) => ({
+        id: message.id,
+        content: message.content,
+      })),
+    ).toEqual([
+      {
+        id: expect.not.stringMatching(failedMessageId ?? ""),
+        content: "Later A context.",
+      },
+    ]);
+    expect(
+      useProjectStore.getState().getChatErrorForProject(projectAId),
+    ).toBeNull();
+  });
+
+  it.each(["A-first", "B-first"] as const)(
+    "keeps concurrent A and B failures independently retryable when %s resolves",
+    async (resolutionOrder) => {
+      const projectAId = useProjectStore
+        .getState()
+        .createProject("Project A", "gemini-3.5-flash");
+      const projectBId = useProjectStore
+        .getState()
+        .createProject("Project B", "gpt-5.6-luna");
+      const pendingA = deferred<Response>();
+      const pendingB = deferred<Response>();
+      fetchMock
+        .mockImplementationOnce(() => pendingA.promise)
+        .mockImplementationOnce(() => pendingB.promise);
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+      useProjectStore.getState().loadProject(projectAId);
+      const requestA = useProjectStore
+        .getState()
+        .processUserMessage("Failure from A.");
+      useProjectStore.getState().loadProject(projectBId);
+      const requestB = useProjectStore
+        .getState()
+        .processUserMessage("Failure from B.");
+      expect(useProjectStore.getState().loadingProjectIds).toEqual(
+        expect.arrayContaining([projectAId, projectBId]),
+      );
+      expect(useProjectStore.getState().isLoading).toBe(true);
+
+      const failure = () =>
+        Response.json({ error: "Provider unavailable" }, { status: 502 });
+      if (resolutionOrder === "A-first") {
+        pendingA.resolve(failure());
+        await requestA;
+        expect(useProjectStore.getState().isLoading).toBe(true);
+        pendingB.resolve(failure());
+        await requestB;
+      } else {
+        pendingB.resolve(failure());
+        await requestB;
+        expect(useProjectStore.getState().isLoading).toBe(false);
+        expect(useProjectStore.getState().loadingProjectIds).toContain(
+          projectAId,
+        );
+        pendingA.resolve(failure());
+        await requestA;
+      }
+
+      expect(useProjectStore.getState().isLoading).toBe(false);
+      expect(
+        useProjectStore.getState().getChatErrorForProject(projectAId),
+      ).toMatchObject({
+        kind: "message",
+        message: "I couldn't finish that answer. Retry to try again.",
+      });
+      expect(
+        useProjectStore.getState().getChatErrorForProject(projectBId),
+      ).toMatchObject({
+        kind: "message",
+        message: "I couldn't finish that answer. Retry to try again.",
+      });
+
+      expect(useProjectStore.getState().prepareChatRetry()).toEqual({
+        content: "Failure from B.",
+      });
+      expect(
+        useProjectStore.getState().getChatErrorForProject(projectBId),
+      ).toBeNull();
+      expect(
+        useProjectStore.getState().getChatErrorForProject(projectAId),
+      ).not.toBeNull();
+
+      useProjectStore.getState().loadProject(projectAId);
+      expect(useProjectStore.getState().isLoading).toBe(false);
+      expect(useProjectStore.getState().prepareChatRetry()).toEqual({
+        content: "Failure from A.",
+      });
+      expect(
+        useProjectStore.getState().getChatErrorForProject(projectAId),
+      ).toBeNull();
+    },
+  );
+
+  it("keeps welcome attempt and pending ownership through A to B to A", async () => {
+    const projectAId = useProjectStore
+      .getState()
+      .createProject("Project A", "gemini-3.5-flash");
+    const projectBId = useProjectStore
+      .getState()
+      .createProject("Project B", "gpt-5.6-luna");
+    useProjectStore.getState().loadProject(projectAId);
+    const pending = deferred<Response>();
+    fetchMock.mockImplementationOnce(() => pending.promise);
+
+    const request = useProjectStore.getState().sendWelcomeMessage();
+    expect(useProjectStore.getState().welcomeAttemptedProjectIds).toContain(
+      projectAId,
+    );
+    expect(useProjectStore.getState().welcomePendingProjectIds).toContain(
+      projectAId,
+    );
+    useProjectStore.getState().loadProject(projectBId);
+    useProjectStore.getState().loadProject(projectAId);
+    await useProjectStore.getState().sendWelcomeMessage();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(useProjectStore.getState().welcomeSent).toBe(true);
+
+    pending.resolve(Response.json({ message: "One welcome for A." }));
+    await request;
+    await useProjectStore.getState().sendWelcomeMessage();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(useProjectStore.getState().welcomePendingProjectIds).not.toContain(
+      projectAId,
+    );
+    expect(
+      projectById(projectAId)?.messages.map((message) => message.content),
+    ).toEqual(["One welcome for A."]);
+    expect(projectById(projectBId)?.messages).toEqual([]);
+  });
+
+  it("applies a deferred welcome response only to its originating project", async () => {
+    const projectAId = useProjectStore
+      .getState()
+      .createProject("Project A", "gemini-3.5-flash");
+    const projectBId = useProjectStore
+      .getState()
+      .createProject("Project B", "gpt-5.6-luna");
+    useProjectStore.getState().loadProject(projectAId);
+    const pending = deferred<Response>();
+    fetchMock.mockImplementationOnce(() => pending.promise);
+
+    const request = useProjectStore.getState().sendWelcomeMessage();
+    useProjectStore.getState().loadProject(projectBId);
+    pending.resolve(Response.json({ message: "Welcome A." }));
+    await request;
+
+    expect(requestBody().modelId).toBe("gemini-3.5-flash");
+    expect(useProjectStore.getState().currentProjectId).toBe(projectBId);
+    expect(projectById(projectBId)?.messages).toEqual([]);
+    expect(
+      projectById(projectAId)?.messages.map((message) => message.content),
+    ).toEqual(["Welcome A."]);
+  });
+
+  it("keeps a deferred welcome error scoped to its originating project", async () => {
+    const projectAId = useProjectStore
+      .getState()
+      .createProject("Project A", "gemini-3.5-flash");
+    const projectBId = useProjectStore
+      .getState()
+      .createProject("Project B", "gpt-5.6-luna");
+    useProjectStore.getState().loadProject(projectAId);
+    const pending = deferred<Response>();
+    fetchMock.mockImplementationOnce(() => pending.promise);
+
+    const request = useProjectStore.getState().sendWelcomeMessage();
+    useProjectStore.getState().loadProject(projectBId);
+    pending.resolve(
+      Response.json({ error: "Provider unavailable" }, { status: 502 }),
+    );
+    await request;
+
+    expect(projectById(projectBId)?.messages).toEqual([]);
+    expect(projectById(projectAId)?.messages).toEqual([]);
+    expect(
+      useProjectStore.getState().getChatErrorForProject(projectAId)?.kind,
+    ).toBe("welcome");
+
+    useProjectStore.getState().loadProject(projectAId);
+    await useProjectStore.getState().sendWelcomeMessage();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe("project-store — brief actions", () => {
   beforeEach(() => {
@@ -92,7 +1363,7 @@ describe("project-store — brief actions", () => {
   });
 });
 
-import type { Backlog, BacklogStory } from "@/types";
+import type { BacklogStory } from "@/types";
 
 function makeStory(id: string, title: string, priority: BacklogStory["priority"] = "P0"): BacklogStory {
   return {
@@ -213,6 +1484,31 @@ describe("project-store — backlog actions", () => {
     useProjectStore.getState().clearBacklog();
     const proj = useProjectStore.getState().projects.find((p) => p.id === id);
     expect(proj?.brief).toBeDefined();
+  });
+});
+
+describe("project-store — clearDocumentContent", () => {
+  beforeEach(() => {
+    resetStore();
+  });
+
+  it("empties generated section content and keeps the titles", () => {
+    useProjectStore.getState().createProject("Alpha");
+    useProjectStore.getState().updateDocumentByTitle("Core Problem", [
+      { id: "c1", type: "text", value: "People waste time." },
+    ]);
+
+    useProjectStore.getState().clearDocumentContent();
+
+    const project = useProjectStore.getState().getCurrentProject();
+    const section = project?.document.sections.find(
+      (candidate) => candidate.title === "Core Problem",
+    );
+    expect(section).toBeDefined();
+    expect(section?.content).toEqual([]);
+    expect(project?.document.sections.some((candidate) => candidate.title === "Core Problem")).toBe(
+      true,
+    );
   });
 });
 

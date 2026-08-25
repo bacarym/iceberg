@@ -11,9 +11,9 @@ import type {
 } from "./index";
 
 describe("research v2 types", () => {
-  it("SourceId enum includes apify-reddit", () => {
-    const id: SourceId = "apify-reddit";
-    expect(id).toBe("apify-reddit");
+  it("SourceId enum includes Apify Reddit and TikTok", () => {
+    const ids: SourceId[] = ["apify-reddit", "apify-tiktok"];
+    expect(ids).toEqual(["apify-reddit", "apify-tiktok"]);
   });
 
   it("AgentCategory has 4 literal values", () => {

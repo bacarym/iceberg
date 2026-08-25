@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import type { ResearchRun } from "@/types";
 
 let dir = resolve(process.cwd(), ".runs");
+const runQueues = new Map<string, Promise<void>>();
 
 export function configureRunStore(opts: { dir: string }): void {
   dir = resolve(opts.dir);
@@ -19,7 +20,30 @@ function pathFor(runId: string): string {
   return join(dir, `${runId}.json`);
 }
 
-export async function writeRun(run: ResearchRun): Promise<void> {
+async function withRunLock<T>(
+  runId: string,
+  operation: () => Promise<T>,
+): Promise<T> {
+  const previous = runQueues.get(runId) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolveCurrent) => {
+    release = resolveCurrent;
+  });
+  const tail = previous.catch(() => undefined).then(() => current);
+  runQueues.set(runId, tail);
+
+  await previous.catch(() => undefined);
+  try {
+    return await operation();
+  } finally {
+    release();
+    if (runQueues.get(runId) === tail) {
+      runQueues.delete(runId);
+    }
+  }
+}
+
+async function writeRunUnlocked(run: ResearchRun): Promise<void> {
   await ensureDir();
   const dest = pathFor(run.id);
   // Unique temp suffix prevents collisions when multiple concurrent writes
@@ -38,7 +62,7 @@ export async function writeRun(run: ResearchRun): Promise<void> {
   }
 }
 
-export async function readRun(runId: string): Promise<ResearchRun | null> {
+async function readRunUnlocked(runId: string): Promise<ResearchRun | null> {
   try {
     const content = await readFile(pathFor(runId), "utf-8");
     return JSON.parse(content) as ResearchRun;
@@ -46,6 +70,39 @@ export async function readRun(runId: string): Promise<ResearchRun | null> {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw err;
   }
+}
+
+export async function writeRun(run: ResearchRun): Promise<void> {
+  await withRunLock(run.id, () => writeRunUnlocked(run));
+}
+
+export async function readRun(runId: string): Promise<ResearchRun | null> {
+  return readRunUnlocked(runId);
+}
+
+export interface RunMutationResult {
+  run: ResearchRun | null;
+  written: boolean;
+}
+
+export async function mutateRun(
+  runId: string,
+  mutate: (
+    current: ResearchRun | null,
+  ) => ResearchRun | undefined | Promise<ResearchRun | undefined>,
+): Promise<RunMutationResult> {
+  return withRunLock(runId, async () => {
+    const current = await readRunUnlocked(runId);
+    const next = await mutate(current);
+    if (next === undefined) {
+      return { run: current, written: false };
+    }
+    if (next.id !== runId) {
+      throw new Error("Atomic run mutation cannot change the run ID.");
+    }
+    await writeRunUnlocked(next);
+    return { run: next, written: true };
+  });
 }
 
 export async function listRuns(projectId?: string): Promise<ResearchRun[]> {

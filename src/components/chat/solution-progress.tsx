@@ -17,8 +17,8 @@ const levels = [
 
 export function SolutionProgress({ currentLevel, completedLevels }: SolutionProgressProps) {
   return (
-    <div className="flex items-center gap-1 px-3 py-2 bg-zinc-50 dark:bg-zinc-900 rounded-lg border border-zinc-200 dark:border-zinc-800">
-      <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mr-2">
+    <div className="workspace-solution-progress">
+      <span className="workspace-solution-progress-label">
         Level
       </span>
       {levels.map((level, index) => {
@@ -30,10 +30,10 @@ export function SolutionProgress({ currentLevel, completedLevels }: SolutionProg
           <div key={level.id} className="flex items-center">
             <div
               className={cn(
-                "w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold transition-all",
-                isCompleted && "bg-emerald-500 text-white",
-                isCurrent && "bg-primary text-white ring-2 ring-primary/30",
-                isPending && "bg-zinc-200 dark:bg-zinc-700 text-zinc-400 dark:text-zinc-500"
+                "workspace-solution-step",
+                isCompleted && "workspace-solution-step-completed",
+                isCurrent && "workspace-solution-step-current",
+                isPending && "workspace-solution-step-pending",
               )}
               title={`Level ${level.id}: ${level.name}`}
             >
@@ -42,8 +42,10 @@ export function SolutionProgress({ currentLevel, completedLevels }: SolutionProg
             {index < levels.length - 1 && (
               <div
                 className={cn(
-                  "w-4 h-0.5 mx-0.5",
-                  isCompleted ? "bg-emerald-500" : "bg-zinc-200 dark:bg-zinc-700"
+                  "workspace-solution-connector",
+                  isCompleted
+                    ? "workspace-solution-connector-completed"
+                    : "workspace-solution-connector-pending",
                 )}
               />
             )}

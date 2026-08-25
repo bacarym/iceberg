@@ -4,7 +4,13 @@ import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Icons } from "@/components/ui/icons";
 import { cn } from "@/lib/utils";
+import { loadRecentImagesForApi } from "@/lib/chat-images";
 import { exportBacklogAsMarkdown } from "@/lib/export";
+import {
+  resolveAppModelIdStrict,
+  type AppModelId,
+} from "@/lib/llm/models";
+import { useProjectStore } from "@/store/project-store";
 import type { AcceptanceCriterion, Backlog, BacklogStory, ProductSpec } from "@/types";
 
 type RefineAction = "regenerate-ac" | "split";
@@ -13,11 +19,12 @@ interface ScopingWizardProps {
   backlog: Backlog;
   projectName: string;
   projectId: string;
+  modelId?: AppModelId;
   onUpdateStory: (storyId: string, patch: Partial<BacklogStory>) => void;
   onSplitStory: (storyId: string, newStories: BacklogStory[]) => void;
   onDeleteStory: (storyId: string) => void;
   onRegenerateBacklog: () => void;
-  productSpecForRefine: ProductSpec | undefined;
+  productSpecForRefine: ProductSpec;
   isRegenerating?: boolean;
 }
 
@@ -32,6 +39,7 @@ export function ScopingWizard({
   backlog,
   projectName,
   projectId,
+  modelId,
   onUpdateStory,
   onSplitStory,
   onDeleteStory,
@@ -54,17 +62,22 @@ export function ScopingWizard({
     setRefineBusy(action);
     setRefineError(null);
     try {
+      const requestModelId = resolveAppModelIdStrict(modelId);
+      const project = useProjectStore.getState().projects.find((item) => item.id === projectId);
+      const images = await loadRecentImagesForApi(project?.messages ?? []);
       const res = await fetch("/api/solution/scoping/refine", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action,
           projectId,
+          modelId: requestModelId,
           story: current,
           context: {
             productSpec: productSpecForRefine,
             otherStoryTitles: backlog.stories.filter((s) => s.id !== current.id).map((s) => s.title),
           },
+          images,
         }),
       });
       if (!res.ok) {
@@ -122,11 +135,11 @@ export function ScopingWizard({
 
   if (backlog.stories.length === 0) {
     return (
-      <div className="bg-surface border border-line rounded-2xl p-6 text-center">
+      <div className="workspace-inset-row p-4 text-center">
         <p className="text-fg-muted">No stories in the backlog. Click Regenerate to try again.</p>
         <button
           onClick={() => setRegenConfirm(true)}
-          className="mt-3 px-4 py-2 rounded-lg bg-fg text-bg text-sm font-medium"
+          className="workspace-btn-primary mt-3"
         >
           Regenerate
         </button>
@@ -138,9 +151,9 @@ export function ScopingWizard({
     <motion.div
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
-      className="bg-surface border border-line rounded-2xl overflow-hidden shadow-sm"
+      className="workspace-artifact"
     >
-      <div className="p-4 bg-primary-muted/30 border-b border-line flex items-center justify-between">
+      <div className="workspace-artifact-header flex items-center justify-between">
         <div className="flex items-center gap-2">
           <Icons.zap className="w-5 h-5 text-primary" />
           <div>
@@ -173,14 +186,14 @@ export function ScopingWizard({
           </div>
           <button
             onClick={() => exportBacklogAsMarkdown(backlog, projectName)}
-            className="px-3 py-1.5 rounded-lg text-xs font-medium bg-bg-secondary hover:bg-primary-muted text-fg-secondary transition-colors"
+            className="workspace-btn-secondary"
           >
             ⬇ Export .md
           </button>
           <button
             onClick={() => setRegenConfirm(true)}
             disabled={isRegenerating}
-            className="px-3 py-1.5 rounded-lg text-xs font-medium text-fg-secondary hover:bg-bg-secondary disabled:opacity-60 flex items-center gap-1"
+            className="workspace-btn-ghost disabled:opacity-60"
           >
             {isRegenerating ? (
               <Icons.loading className="w-3 h-3 animate-spin" />
@@ -198,7 +211,7 @@ export function ScopingWizard({
         </div>
       )}
 
-      <div className="p-5">
+      <div className="p-4">
         {mode === "wizard" && current && (
           <div>
             <div className="flex items-center justify-between mb-3">
@@ -307,7 +320,7 @@ export function ScopingWizard({
               <button
                 onClick={() => setIndex(Math.max(0, safeIndex - 1))}
                 disabled={safeIndex === 0}
-                className="px-3 py-1.5 rounded-lg text-sm font-medium text-fg-secondary hover:bg-bg-secondary disabled:opacity-40"
+                className="workspace-btn-ghost disabled:opacity-40"
               >
                 ◀ Previous
               </button>
@@ -315,7 +328,7 @@ export function ScopingWizard({
                 <button
                   onClick={() => callRefine("regenerate-ac")}
                   disabled={refineBusy !== null}
-                  className="px-3 py-1.5 rounded-lg text-xs font-medium bg-primary-muted text-primary hover:bg-primary-muted/80 disabled:opacity-60 flex items-center gap-1"
+                  className="workspace-btn-secondary disabled:opacity-60"
                 >
                   {refineBusy === "regenerate-ac" ? (
                     <Icons.loading className="w-3 h-3 animate-spin" />
@@ -327,14 +340,14 @@ export function ScopingWizard({
                 <button
                   onClick={() => callRefine("split")}
                   disabled={refineBusy !== null}
-                  className="px-3 py-1.5 rounded-lg text-xs font-medium bg-bg-secondary text-fg-secondary hover:bg-primary-muted disabled:opacity-60 flex items-center gap-1"
+                  className="workspace-btn-secondary disabled:opacity-60"
                 >
                   {refineBusy === "split" ? <Icons.loading className="w-3 h-3 animate-spin" /> : "✂"}{" "}
                   Split
                 </button>
                 <button
                   onClick={() => setDeleteConfirm(true)}
-                  className="px-3 py-1.5 rounded-lg text-xs font-medium text-error hover:bg-error-muted"
+                  className="workspace-btn-danger"
                 >
                   🗑 Delete
                 </button>
@@ -342,7 +355,7 @@ export function ScopingWizard({
               <button
                 onClick={() => setIndex(Math.min(backlog.stories.length - 1, safeIndex + 1))}
                 disabled={safeIndex >= backlog.stories.length - 1}
-                className="px-3 py-1.5 rounded-lg text-sm font-medium text-fg-secondary hover:bg-bg-secondary disabled:opacity-40"
+                className="workspace-btn-ghost disabled:opacity-40"
               >
                 Next ▶
               </button>
@@ -373,7 +386,7 @@ export function ScopingWizard({
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-surface border border-line rounded-2xl p-6 max-w-sm shadow-xl"
+              className="workspace-dialog max-w-sm"
               onClick={(e) => e.stopPropagation()}
             >
               <h3 className="font-semibold text-fg mb-2">Regenerate backlog?</h3>
@@ -384,7 +397,7 @@ export function ScopingWizard({
               <div className="flex gap-2 justify-end">
                 <button
                   onClick={() => setRegenConfirm(false)}
-                  className="px-4 py-2 rounded-lg text-sm text-fg-secondary hover:bg-bg-secondary"
+                  className="workspace-btn-ghost"
                 >
                   Cancel
                 </button>
@@ -393,7 +406,7 @@ export function ScopingWizard({
                     setRegenConfirm(false);
                     onRegenerateBacklog();
                   }}
-                  className="px-4 py-2 rounded-lg text-sm bg-fg text-bg hover:bg-fg/90"
+                  className="workspace-btn-primary"
                 >
                   Regenerate
                 </button>
@@ -410,7 +423,7 @@ export function ScopingWizard({
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-surface border border-line rounded-2xl p-6 max-w-sm shadow-xl"
+              className="workspace-dialog max-w-sm"
               onClick={(e) => e.stopPropagation()}
             >
               <h3 className="font-semibold text-fg mb-2">Delete this story?</h3>
@@ -420,13 +433,13 @@ export function ScopingWizard({
               <div className="flex gap-2 justify-end">
                 <button
                   onClick={() => setDeleteConfirm(false)}
-                  className="px-4 py-2 rounded-lg text-sm text-fg-secondary hover:bg-bg-secondary"
+                  className="workspace-btn-ghost"
                 >
                   Cancel
                 </button>
                 <button
                   onClick={confirmDelete}
-                  className="px-4 py-2 rounded-lg text-sm bg-error text-bg hover:bg-error/90"
+                  className="workspace-btn-danger"
                 >
                   Delete
                 </button>

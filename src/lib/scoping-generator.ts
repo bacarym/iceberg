@@ -56,22 +56,26 @@ ${featuresBlock}
 
 ---
 
-YOUR TASK: Produce a story-by-story backlog as a STRICT JSON ARRAY (no prose, no markdown fences):
+YOUR TASK: Produce a story-by-story backlog as a STRICT JSON OBJECT (no prose, no markdown fences):
 
-[
-  {
-    "featureId": "<id from the features block above>",
-    "title": "As a <persona>, I want <action>, so that <outcome>",
-    "description": "1-sentence optional context",
-    "acceptanceCriteria": [
-      { "given": "...", "when": "...", "then": "..." }
-    ],
-    "priority": "P0" | "P1" | "P2",
-    "estimate": "XS" | "S" | "M" | "L" | "XL"
-  }
-]
+{
+  "stories": [
+    {
+      "featureId": "<id from the features block above, or null when unavailable>",
+      "title": "As a <persona>, I want <action>, so that <outcome>",
+      "description": "1-sentence context, or null when unnecessary",
+      "acceptanceCriteria": [
+        { "given": "...", "when": "...", "then": "..." },
+        { "given": "...", "when": "...", "then": "..." }
+      ],
+      "priority": "P0" | "P1" | "P2",
+      "estimate": "XS" | "S" | "M" | "L" | "XL" | null
+    }
+  ]
+}
 
 CONSTRAINTS:
+- Include every property shown above. Use null for unavailable optional values; never omit them.
 - Total: 5 to 15 stories.
 - Each feature from the list must produce 1-3 stories.
 - Story priority inherits its feature's priority (unless there's a clear reason to bump down).
@@ -117,6 +121,7 @@ Return STRICT JSON only (single object, no array):
   "title": "<unchanged>",
   "priority": "${story.priority}",
   "acceptanceCriteria": [
+    { "given": "...", "when": "...", "then": "..." },
     { "given": "...", "when": "...", "then": "..." }
   ]
 }`;
@@ -128,21 +133,29 @@ Return STRICT JSON only (single object, no array):
 ${contextBlock}
 ${storyBlock}
 
-TASK: Produce 2 stories that together cover the current story's scope without overlap. Each must be independently deliverable.
+TASK: Produce 2 stories that together cover the current story's scope without overlap. Each must be independently deliverable and contain 2-4 acceptance criteria.
 
-Return STRICT JSON only (array of exactly 2 objects):
-[
-  {
-    "title": "As a <persona>, I want <narrower action>, so that <outcome>",
-    "priority": "${story.priority}",
-    "acceptanceCriteria": [{ "given": "...", "when": "...", "then": "..." }]
-  },
-  {
-    "title": "As a <persona>, I want <complementary action>, so that <outcome>",
-    "priority": "${story.priority}",
-    "acceptanceCriteria": [{ "given": "...", "when": "...", "then": "..." }]
-  }
-]`;
+Return STRICT JSON only (an object containing exactly 2 stories):
+{
+  "stories": [
+    {
+      "title": "As a <persona>, I want <narrower action>, so that <outcome>",
+      "priority": "${story.priority}",
+      "acceptanceCriteria": [
+        { "given": "...", "when": "...", "then": "..." },
+        { "given": "...", "when": "...", "then": "..." }
+      ]
+    },
+    {
+      "title": "As a <persona>, I want <complementary action>, so that <outcome>",
+      "priority": "${story.priority}",
+      "acceptanceCriteria": [
+        { "given": "...", "when": "...", "then": "..." },
+        { "given": "...", "when": "...", "then": "..." }
+      ]
+    }
+  ]
+}`;
   }
 
   return `You are improving a user story's title.
@@ -158,9 +171,14 @@ Return STRICT JSON only (single object):
 }`;
 }
 
+const MIN_ACCEPTANCE_CRITERIA = 2;
+const MAX_ACCEPTANCE_CRITERIA = 4;
+
 function isACArray(v: unknown): v is Array<{ given: string; when: string; then: string }> {
   return (
     Array.isArray(v) &&
+    v.length >= MIN_ACCEPTANCE_CRITERIA &&
+    v.length <= MAX_ACCEPTANCE_CRITERIA &&
     v.every(
       (x) =>
         x &&
@@ -182,9 +200,9 @@ function isStoryShape(v: unknown): v is {
   title: string;
   priority: "P0" | "P1" | "P2";
   acceptanceCriteria: Array<{ given: string; when: string; then: string }>;
-  featureId?: string;
-  description?: string;
-  estimate?: "XS" | "S" | "M" | "L" | "XL";
+  featureId?: string | null;
+  description?: string | null;
+  estimate?: "XS" | "S" | "M" | "L" | "XL" | null;
 } {
   if (!v || typeof v !== "object") return false;
   const s = v as {
@@ -196,7 +214,20 @@ function isStoryShape(v: unknown): v is {
     typeof s.title === "string" &&
     s.title.length > 0 &&
     (s.priority === "P0" || s.priority === "P1" || s.priority === "P2") &&
-    isACArray(s.acceptanceCriteria)
+    isACArray(s.acceptanceCriteria) &&
+    (!("featureId" in v) ||
+      v.featureId === null ||
+      typeof v.featureId === "string") &&
+    (!("description" in v) ||
+      v.description === null ||
+      typeof v.description === "string") &&
+    (!("estimate" in v) ||
+      v.estimate === null ||
+      v.estimate === "XS" ||
+      v.estimate === "S" ||
+      v.estimate === "M" ||
+      v.estimate === "L" ||
+      v.estimate === "XL")
   );
 }
 
@@ -221,7 +252,7 @@ export function parseBacklogJSON(raw: string, projectId: string): Backlog | null
     description: typeof s.description === "string" ? s.description : undefined,
     acceptanceCriteria: attachACIds(s.acceptanceCriteria),
     priority: s.priority,
-    estimate: s.estimate,
+    estimate: s.estimate ?? undefined,
   }));
 
   return {
@@ -253,7 +284,7 @@ export function parseRefinedStoryJSON(
       title: s.title,
       description: typeof s.description === "string" ? s.description : undefined,
       acceptanceCriteria: attachACIds(s.acceptanceCriteria),
-      priority: s.priority ?? original.priority,
+      priority: original.priority,
       estimate: original.estimate,
     }));
   }

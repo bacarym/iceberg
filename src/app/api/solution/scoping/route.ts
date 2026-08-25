@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { buildScopingPrompt, parseBacklogJSON } from "@/lib/scoping-generator";
-import { callGemini } from "@/lib/gemini-client";
+import { parseRequestImages, screenshotContextNote } from "@/lib/chat-images";
+import { ModelClientError, callModelJson } from "@/lib/llm/client";
+import {
+  DEFAULT_APP_MODEL_ID,
+  isAppModelId,
+  type AppModelId,
+} from "@/lib/llm/models";
 import type { MvpFeature, ProductSpec, ResearchProblem } from "@/types";
 
 interface RequestBody {
@@ -9,6 +15,67 @@ interface RequestBody {
   productSpec: ProductSpec;
   mvpFeatures?: MvpFeature[];
   selectedProblem?: ResearchProblem;
+  modelId?: unknown;
+  images?: unknown;
+}
+
+function strictObject(properties: Record<string, unknown>) {
+  return {
+    type: "object",
+    properties,
+    required: Object.keys(properties),
+    additionalProperties: false,
+  };
+}
+
+const ACCEPTANCE_CRITERION_SCHEMA = strictObject({
+  given: { type: "string" },
+  when: { type: "string" },
+  then: { type: "string" },
+});
+const BACKLOG_SCHEMA = strictObject({
+  stories: {
+    type: "array",
+    minItems: 5,
+    maxItems: 15,
+    items: strictObject({
+      featureId: { type: ["string", "null"] },
+      title: { type: "string" },
+      description: { type: ["string", "null"] },
+      acceptanceCriteria: {
+        type: "array",
+        minItems: 2,
+        maxItems: 4,
+        items: ACCEPTANCE_CRITERION_SCHEMA,
+      },
+      priority: { type: "string", enum: ["P0", "P1", "P2"] },
+      estimate: {
+        type: ["string", "null"],
+        enum: ["XS", "S", "M", "L", "XL", null],
+      },
+    }),
+  },
+});
+
+function readRequestedModel(
+  value: unknown,
+): { ok: true; modelId: AppModelId } | { ok: false } {
+  if (value === undefined) {
+    return { ok: true, modelId: DEFAULT_APP_MODEL_ID };
+  }
+  return isAppModelId(value)
+    ? { ok: true, modelId: value }
+    : { ok: false };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseBacklogValue(value: unknown, projectId: string) {
+  if (!isRecord(value)) return null;
+  const raw = JSON.stringify(value.stories);
+  return typeof raw === "string" ? parseBacklogJSON(raw, projectId) : null;
 }
 
 function deriveMinimalFeatures(spec: ProductSpec): MvpFeature[] {
@@ -21,12 +88,24 @@ function deriveMinimalFeatures(spec: ProductSpec): MvpFeature[] {
 
 export async function POST(req: NextRequest | Request): Promise<Response> {
   try {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) return NextResponse.json({ error: "Missing GEMINI_API_KEY" }, { status: 500 });
-
     const body = (await req.json()) as Partial<RequestBody>;
+    const requestedModel = readRequestedModel(body.modelId);
+    if (!requestedModel.ok) {
+      return NextResponse.json(
+        { error: "Unsupported model" },
+        { status: 400 },
+      );
+    }
     if (!body.projectId || !body.projectName || !body.productSpec) {
       return NextResponse.json({ error: "Missing projectId, projectName, or productSpec" }, { status: 400 });
+    }
+
+    const parsedImages = parseRequestImages(body.images);
+    if (!parsedImages.ok) {
+      return NextResponse.json(
+        { error: parsedImages.error },
+        { status: 400 },
+      );
     }
 
     const features =
@@ -34,52 +113,50 @@ export async function POST(req: NextRequest | Request): Promise<Response> {
         ? body.mvpFeatures
         : deriveMinimalFeatures(body.productSpec);
 
-    const prompt = buildScopingPrompt({
+    const prompt = `${buildScopingPrompt({
       projectName: body.projectName,
       productSpec: body.productSpec,
       mvpFeatures: features,
       selectedProblem: body.selectedProblem,
+    })}${screenshotContextNote(parsedImages.images.length)}`;
+
+    const projectId = body.projectId;
+    const value = await callModelJson({
+      modelId: requestedModel.modelId,
+      prompt,
+      temperature: 0.5,
+      schemaName: "solution_backlog",
+      schema: BACKLOG_SCHEMA,
+      images: parsedImages.images,
+      validate: (candidate) =>
+        parseBacklogValue(candidate, projectId) !== null,
     });
-
-    let backlog = null as ReturnType<typeof parseBacklogJSON>;
-    try {
-      const raw = await callGemini({
-        apiKey,
-        prompt,
-        temperature: 0.5,
-        maxOutputTokens: 4000,
-      });
-      backlog = parseBacklogJSON(raw, body.projectId);
-    } catch (err) {
-      console.error("[/api/solution/scoping] first attempt failed:", err);
-    }
+    const backlog = parseBacklogValue(value, projectId);
     if (!backlog) {
-      try {
-        const raw = await callGemini({
-          apiKey,
-          prompt,
-          strictHint: true,
-          temperature: 0.5,
-          maxOutputTokens: 4000,
-        });
-        backlog = parseBacklogJSON(raw, body.projectId);
-      } catch (err) {
-        console.error("[/api/solution/scoping] retry failed:", err);
-      }
-    }
-
-    if (!backlog) {
-      return NextResponse.json(
-        { error: "Failed to generate valid backlog", hint: "Try Regenerate in a moment." },
-        { status: 500 },
+      throw new ModelClientError(
+        "The selected model returned invalid structured output.",
+        "invalid_output",
       );
     }
 
     return NextResponse.json({ backlog });
   } catch (err) {
+    if (err instanceof ModelClientError) {
+      const status = err.code === "configuration" ? 503 : 502;
+      if (err.code === "invalid_output") {
+        return NextResponse.json(
+          {
+            error: "Failed to generate valid backlog",
+            hint: "Try Regenerate in a moment.",
+          },
+          { status },
+        );
+      }
+      return NextResponse.json({ error: err.message }, { status });
+    }
     console.error("[/api/solution/scoping] unexpected error:", err);
     return NextResponse.json(
-      { error: "Unexpected error", detail: (err as Error).message },
+      { error: "Unexpected error" },
       { status: 500 },
     );
   }

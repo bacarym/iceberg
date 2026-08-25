@@ -20,6 +20,14 @@ const mockSpec: ProductSpec = {
   measurement: { keyMetrics: "K", attribution: "A", roiProof: "R" },
 };
 
+function makeAcceptanceCriteria(count = 2) {
+  return Array.from({ length: count }, (_, index) => ({
+    given: `G${index}`,
+    when: `W${index}`,
+    then: `T${index}`,
+  }));
+}
+
 const mockStory: BacklogStory = {
   id: "story_1",
   featureId: "f1",
@@ -40,9 +48,10 @@ describe("scoping-generator", () => {
       expect(p).toContain("B2C");
     });
 
-    it("requests strict JSON array", () => {
+    it("requests a strict root object for provider compatibility", () => {
       const p = buildScopingPrompt({ projectName: "X", mvpFeatures: mockFeatures, productSpec: mockSpec });
       expect(p.toLowerCase()).toContain("strict json");
+      expect(p).toContain('"stories"');
     });
   });
 
@@ -56,6 +65,7 @@ describe("scoping-generator", () => {
     it("split asks for 2 stories", () => {
       const p = buildRefinePrompt(mockStory, "split", { productSpec: mockSpec });
       expect(p).toContain("2 stories");
+      expect(p).toContain('"stories"');
     });
 
     it("refine-title asks for better title", () => {
@@ -68,7 +78,7 @@ describe("scoping-generator", () => {
     const validStory = (i: number) => ({
       featureId: `f${i}`,
       title: `As a user I want X${i} so that Y${i}`,
-      acceptanceCriteria: [{ given: "G", when: "W", then: "T" }],
+      acceptanceCriteria: makeAcceptanceCriteria(),
       priority: i % 2 === 0 ? "P0" : "P1",
     });
     const makeStoryArray = (n: number) =>
@@ -82,7 +92,7 @@ describe("scoping-generator", () => {
           featureId: "f1",
           title: "As a user I want X so that Y",
           description: "desc",
-          acceptanceCriteria: [{ given: "G", when: "W", then: "T" }],
+          acceptanceCriteria: makeAcceptanceCriteria(),
           priority: "P0",
           estimate: "M",
         },
@@ -124,7 +134,7 @@ describe("scoping-generator", () => {
             ? {
                 title: "t",
                 priority: "P3",
-                acceptanceCriteria: [{ given: "g", when: "w", then: "t" }],
+                acceptanceCriteria: makeAcceptanceCriteria(),
               }
             : validStory(i + 1),
         ),
@@ -154,7 +164,7 @@ describe("scoping-generator", () => {
             ? {
                 title: 42,
                 priority: "P0",
-                acceptanceCriteria: [{ given: "g", when: "w", then: "t" }],
+                acceptanceCriteria: makeAcceptanceCriteria(),
               }
             : validStory(i + 1),
         ),
@@ -172,7 +182,7 @@ describe("scoping-generator", () => {
         Array.from({ length: 5 }, () => ({
           title: "t",
           priority: "P0",
-          acceptanceCriteria: [{ given: "g", when: "w", then: "t" }],
+          acceptanceCriteria: makeAcceptanceCriteria(),
         })),
       );
       const bk = parseBacklogJSON(minimal, "p");
@@ -187,6 +197,22 @@ describe("scoping-generator", () => {
     it("rejects more than 15 stories", () => {
       expect(parseBacklogJSON(makeStoryArray(16), "p")).toBeNull();
     });
+
+    it.each([1, 5])(
+      "rejects a story containing %s acceptance criteria",
+      (count) => {
+        const stories = Array.from({ length: 5 }, (_, index) => ({
+          ...validStory(index),
+          acceptanceCriteria:
+            index === 0
+              ? makeAcceptanceCriteria(count)
+              : makeAcceptanceCriteria(),
+        }));
+        expect(
+          parseBacklogJSON(JSON.stringify(stories), "p"),
+        ).toBeNull();
+      },
+    );
 
     it("accepts exactly 5 stories (lower bound)", () => {
       const bk = parseBacklogJSON(makeStoryArray(5), "p");
@@ -219,14 +245,51 @@ describe("scoping-generator", () => {
 
     it("split returns 2 stories with new IDs", () => {
       const raw = JSON.stringify([
-        { title: "Story A", priority: "P0", acceptanceCriteria: [{ given: "G", when: "W", then: "T" }] },
-        { title: "Story B", priority: "P0", acceptanceCriteria: [{ given: "G", when: "W", then: "T" }] },
+        { title: "Story A", priority: "P2", acceptanceCriteria: makeAcceptanceCriteria() },
+        { title: "Story B", priority: "P2", acceptanceCriteria: makeAcceptanceCriteria() },
       ]);
       const out = parseRefinedStoryJSON(raw, "split", mockStory);
       expect(out).toHaveLength(2);
       expect(out?.[0].id).not.toBe("story_1");
       expect(out?.[0].featureId).toBe(mockStory.featureId);
+      expect(out?.every((story) => story.priority === "P0")).toBe(true);
+      expect(out?.every((story) => story.estimate === "S")).toBe(true);
     });
+
+    it.each([1, 5])(
+      "rejects regenerate-ac output containing %s criteria",
+      (count) => {
+        const raw = JSON.stringify({
+          title: mockStory.title,
+          priority: mockStory.priority,
+          acceptanceCriteria: makeAcceptanceCriteria(count),
+        });
+        expect(
+          parseRefinedStoryJSON(raw, "regenerate-ac", mockStory),
+        ).toBeNull();
+      },
+    );
+
+    it.each([1, 5])(
+      "rejects split output when a child contains %s criteria",
+      (count) => {
+        const raw = JSON.stringify([
+          {
+            title: "Story A",
+            priority: "P2",
+            acceptanceCriteria: makeAcceptanceCriteria(count),
+          },
+          {
+            title: "Story B",
+            priority: "P2",
+            acceptanceCriteria: makeAcceptanceCriteria(),
+          },
+        ]);
+        expect(
+          parseRefinedStoryJSON(raw, "split", mockStory),
+        ).toBeNull();
+      },
+    );
 
     it("refine-title returns the same story with new title", () => {
       const raw = JSON.stringify({ title: "Better title" });

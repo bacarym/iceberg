@@ -3,6 +3,7 @@ import { createApifyRedditSource } from "./apify-reddit";
 import { createApifyTwitterSource } from "./apify-twitter";
 import { createApifyYouTubeSource } from "./apify-youtube";
 import { createApifyProductHuntSource } from "./apify-producthunt";
+import { createApifyTikTokSource } from "./apify-tiktok";
 import { createHNAlgoliaSource } from "./hn-algolia";
 import { createTavilySource } from "./tavily";
 
@@ -14,6 +15,7 @@ export function bootstrapSources(): void {
   registerSource(createApifyTwitterSource());
   registerSource(createApifyYouTubeSource());
   registerSource(createApifyProductHuntSource());
+  registerSource(createApifyTikTokSource());
   registerSource(createHNAlgoliaSource());
   registerSource(createTavilySource());
   bootstrapped = true;

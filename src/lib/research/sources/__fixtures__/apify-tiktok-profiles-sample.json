@@ -1,0 +1,68 @@
+[
+  {
+    "id": "profile-post-1",
+    "text": "Recent post one",
+    "authorMeta": {
+      "id": "6733984297591636998",
+      "name": "budget_creator",
+      "privateAccount": false
+    },
+    "webVideoUrl": "https://www.tiktok.com/@budget_creator/video/profile-post-1",
+    "playCount": 1000
+  },
+  {
+    "id": "profile-post-2",
+    "text": "Recent post two",
+    "authorMeta": {
+      "id": "6733984297591636998",
+      "name": "budget_creator",
+      "privateAccount": false
+    },
+    "webVideoUrl": "https://www.tiktok.com/@budget_creator/video/profile-post-2",
+    "playCount": 2000
+  },
+  {
+    "id": "profile-post-3",
+    "text": "Recent post three",
+    "authorMeta": {
+      "id": "6733984297591636998",
+      "name": "budget_creator",
+      "privateAccount": false
+    },
+    "webVideoUrl": "https://www.tiktok.com/@budget_creator/video/profile-post-3",
+    "playCount": 3000
+  },
+  {
+    "id": "profile-post-4",
+    "text": "Recent post four",
+    "authorMeta": {
+      "id": "6733984297591636998",
+      "name": "budget_creator",
+      "privateAccount": false
+    },
+    "webVideoUrl": "https://www.tiktok.com/@budget_creator/video/profile-post-4",
+    "playCount": 4000
+  },
+  {
+    "id": "profile-post-5",
+    "text": "Recent post five",
+    "authorMeta": {
+      "id": "6733984297591636998",
+      "name": "budget_creator",
+      "privateAccount": false
+    },
+    "webVideoUrl": "https://www.tiktok.com/@budget_creator/video/profile-post-5",
+    "playCount": 5000
+  },
+  {
+    "id": "profile-post-6",
+    "text": "Recent post six",
+    "authorMeta": {
+      "id": "6733984297591636998",
+      "name": "budget_creator",
+      "privateAccount": false
+    },
+    "webVideoUrl": "https://www.tiktok.com/@budget_creator/video/profile-post-6",
+    "playCount": 6000
+  }
+]

@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Icons } from "@/components/ui/icons";
 import { cn } from "@/lib/utils";
 import { useProjectStore } from "@/store/project-store";
+import type { TikTokAssessment } from "@/types";
 
 interface Problem {
   problem: string;
@@ -24,6 +25,8 @@ interface ResearchSummaryProps {
     agentCount: number;
     totalTimeMs: number;
   };
+  tiktokAssessment?: TikTokAssessment;
+  isTikTokOnly?: boolean;
   onProblemClick: (problem: Problem) => void;
   onViewFullReport: () => void;
 }
@@ -56,6 +59,8 @@ export function ResearchSummary({
   insights,
   topProblems,
   stats,
+  tiktokAssessment,
+  isTikTokOnly = false,
   onProblemClick,
   onViewFullReport,
 }: ResearchSummaryProps) {
@@ -89,15 +94,18 @@ export function ResearchSummary({
     <motion.div
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
-      className="bg-surface border border-line rounded-2xl overflow-hidden shadow-sm"
+      className="workspace-artifact"
     >
       {/* Go / No-Go Verdict */}
-      {topProblem && signal && (
-        <div id="research-verdict" className={cn("p-6 border-b border-line", signal.bg)}>
+      {topProblem && signal && !isTikTokOnly && (
+        <div
+          id="research-verdict"
+          className={cn("workspace-artifact-section", signal.bg)}
+        >
           <div className="mb-3">
             <div className="flex items-center gap-2 mb-2">
               <Icons.target className="w-5 h-5 text-fg-secondary" />
-              <h3 className="font-semibold text-fg">Research Verdict</h3>
+              <h3 className="workspace-artifact-title">Research Verdict</h3>
             </div>
             <span
               className={cn(
@@ -111,7 +119,7 @@ export function ResearchSummary({
             </span>
           </div>
 
-          <p className="text-sm text-fg-secondary mb-3">
+          <p className="workspace-card-copy mb-3 text-fg-secondary">
             {topProblems.length} problem
             {topProblems.length !== 1 ? "s" : ""} found across{" "}
             {stats.totalSources} sources. Top problem:{" "}
@@ -120,21 +128,21 @@ export function ResearchSummary({
           </p>
 
           {topProblem.quote && (
-            <blockquote className="text-sm text-fg-muted italic border-l-2 border-fg-muted/30 pl-3 mb-4">
+            <blockquote className="workspace-card-copy mb-4 italic text-fg-secondary">
               &ldquo;{topProblem.quote}&rdquo;
             </blockquote>
           )}
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => setPhase("ideation")}
-              className="px-4 py-2 text-sm font-medium text-fg-secondary border border-line rounded-lg hover:bg-bg-secondary transition-colors"
+              className="workspace-btn-secondary"
             >
               Kill this idea
             </button>
             <button
               onClick={() => onProblemClick(topProblem)}
-              className="px-4 py-2 text-sm font-medium bg-fg text-bg rounded-lg hover:bg-fg/90 transition-colors"
+              className="workspace-btn-primary"
             >
               Pursue → Solution phase
             </button>
@@ -142,16 +150,38 @@ export function ResearchSummary({
         </div>
       )}
 
+      {isTikTokOnly && tiktokAssessment && (
+        <div
+          id="research-verdict"
+          className="workspace-artifact-section bg-primary-muted/20"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <Icons.trending className="h-5 w-5 text-primary" />
+            <h3 className="workspace-artifact-title">
+              TikTok attention signal
+            </h3>
+            <span className="rounded-full border border-primary/20 bg-primary-muted px-2.5 py-0.5 text-xs font-semibold text-primary">
+              {tiktokAssessment.evidenceLevel}
+            </span>
+          </div>
+          <p className="workspace-card-copy mt-3 text-fg-secondary">
+            This indicates attention and repetition on TikTok. It is not a
+            product GO/NO-GO decision and does not prove conversion or
+            retention.
+          </p>
+        </div>
+      )}
+
       {/* Header */}
-      <div className="p-4 bg-primary-light border-b border-line">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center">
-              <Icons.check className="w-4 h-4 text-primary-foreground" />
+      <div className="workspace-artifact-header">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] bg-primary">
+              <Icons.check className="h-3.5 w-3.5 text-primary-foreground" />
             </div>
-            <div>
-              <h3 className="font-semibold text-fg">Research Complete</h3>
-              <p className="text-xs text-fg-secondary">
+            <div className="min-w-0">
+              <h3 className="workspace-artifact-title">{title}</h3>
+              <p className="workspace-list-card-meta">
                 {stats.totalSources} sources • {stats.agentCount} agents •{" "}
                 {Math.round(stats.totalTimeMs / 1000)}s
               </p>
@@ -159,7 +189,7 @@ export function ResearchSummary({
           </div>
           <button
             onClick={onViewFullReport}
-            className="px-3 py-1.5 text-xs font-medium text-primary hover:bg-primary-muted rounded-lg transition-colors flex items-center gap-1"
+            className="workspace-btn-ghost"
           >
             <Icons.document className="w-3 h-3" />
             Full Report
@@ -167,9 +197,74 @@ export function ResearchSummary({
         </div>
       </div>
 
+      {tiktokAssessment && (
+        <section
+          aria-labelledby="tiktok-assessment-title"
+          className="workspace-artifact-section"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4
+              id="tiktok-assessment-title"
+              className="workspace-artifact-title flex items-center gap-2"
+            >
+              <Icons.trending className="h-4 w-4 text-primary" />
+              TikTok signal assessment
+            </h4>
+            <span className="rounded-full bg-primary-muted px-2 py-0.5 text-xs font-semibold text-primary">
+              {tiktokAssessment.evidenceLevel}
+            </span>
+          </div>
+          <div className="mt-3 grid gap-4 sm:grid-cols-2">
+            <div>
+              <h5 className="text-xs font-semibold uppercase tracking-wide text-fg-muted">
+                Observed
+              </h5>
+              <ul className="mt-1.5 space-y-1 text-sm text-fg-secondary">
+                {tiktokAssessment.observed.map((item) => (
+                  <li key={item}>• {item}</li>
+                ))}
+              </ul>
+            </div>
+            <div>
+              <h5 className="text-xs font-semibold uppercase tracking-wide text-fg-muted">
+                Interpreted
+              </h5>
+              <ul className="mt-1.5 space-y-1 text-sm text-fg-secondary">
+                {tiktokAssessment.interpreted.map((item) => (
+                  <li key={item}>• {item}</li>
+                ))}
+              </ul>
+            </div>
+          </div>
+          {(tiktokAssessment.contradictions.length > 0 ||
+            tiktokAssessment.limitations.length > 0) && (
+            <div className="mt-4 rounded-lg border border-warning/20 bg-warning-muted/50 p-3">
+              <h5 className="text-xs font-semibold text-warning">
+                Contradictions & limitations
+              </h5>
+              <ul className="mt-1 space-y-1 text-xs text-fg-secondary">
+                {[
+                  ...tiktokAssessment.contradictions,
+                  ...tiktokAssessment.limitations,
+                ].map((item) => (
+                  <li key={item}>• {item}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className="workspace-inset-row mt-4 flex items-start gap-2 p-3">
+            <Icons.target className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+            <p className="text-sm text-fg-secondary">
+              <span className="font-semibold text-fg">Next test:</span>{" "}
+              {tiktokAssessment.toTest}
+            </p>
+          </div>
+        </section>
+      )}
+
       {/* Key Insights */}
-      <div className="p-4 border-b border-line">
-        <h4 className="text-sm font-medium text-fg-secondary mb-2 flex items-center gap-2">
+      <div className="workspace-artifact-section">
+        <h4 className="workspace-artifact-title mb-2 flex items-center gap-2 text-fg-secondary">
           <Icons.sparkles className="w-4 h-4 text-amber-500" />
           Key Insights
         </h4>
@@ -177,7 +272,7 @@ export function ResearchSummary({
           {insights.slice(0, 3).map((insight, i) => (
             <li
               key={i}
-              className="text-sm text-fg-muted flex items-start gap-2"
+              className="workspace-card-copy flex items-start gap-2 text-fg-muted"
             >
               <span className="text-amber-500 mt-1">•</span>
               <span>{insight}</span>
@@ -188,21 +283,33 @@ export function ResearchSummary({
 
       {/* Top Problems */}
       <div className="p-4">
-        <h4 className="text-sm font-medium text-fg-secondary mb-1 flex items-center gap-2">
+        <h4 className="workspace-artifact-title mb-1 flex items-center gap-2 text-fg-secondary">
           <Icons.zap className="w-4 h-4 text-error" />
           Top 5 Problems
           <span className="text-xs text-fg-muted font-normal">
-            (click to see solutions)
+            {isTikTokOnly
+              ? "(click to inspect evidence)"
+              : "(click to see solutions)"}
           </span>
         </h4>
 
         {/* Synthesis paragraph */}
         {topProblem && (
-          <p className="text-sm text-fg-secondary italic mb-4">
-            Across {stats.totalSources} sources, {stats.agentCount} agents found{" "}
-            {totalMentions} data points. The strongest signal is{" "}
-            {topProblem.problem} ({topProblem.intensity}/10) with{" "}
-            {topProblem.mentions} mentions.
+          <p className="workspace-card-copy mb-4 italic text-fg-secondary">
+            {isTikTokOnly ? (
+              <>
+                Across {stats.totalSources} TikTok items, the analysis found{" "}
+                {totalMentions} attention data points. The most repeated theme
+                is {topProblem.problem}.
+              </>
+            ) : (
+              <>
+                Across {stats.totalSources} sources, {stats.agentCount} agents
+                found {totalMentions} data points. The strongest signal is{" "}
+                {topProblem.problem} ({topProblem.intensity}/10) with{" "}
+                {topProblem.mentions} mentions.
+              </>
+            )}
           </p>
         )}
 
@@ -215,7 +322,7 @@ export function ResearchSummary({
                 key={index}
                 layout
                 className={cn(
-                  "rounded-xl border overflow-hidden transition-all",
+                  "workspace-list-card flex-col overflow-hidden p-0 transition-all",
                   getIntensityBg(problem.intensity),
                 )}
               >
@@ -227,10 +334,10 @@ export function ResearchSummary({
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-1">
-                        <span className="text-lg font-bold text-fg-muted">
+                        <span className="text-[13px] font-semibold text-fg-muted">
                           #{index + 1}
                         </span>
-                        <span className="font-medium text-sm text-fg">
+                        <span className="workspace-list-card-title">
                           {problem.problem}
                         </span>
                       </div>
@@ -253,7 +360,7 @@ export function ResearchSummary({
 
                       {/* Quote preview - only when collapsed */}
                       {!isExpanded && problem.quote && (
-                        <p className="text-xs text-fg-muted italic truncate">
+                        <p className="workspace-list-card-meta mt-1 line-clamp-2 italic">
                           &ldquo;{problem.quote}&rdquo;
                         </p>
                       )}
@@ -301,7 +408,9 @@ export function ResearchSummary({
                         </p>
 
                         {/* Solutions */}
-                        {problem.solutions && problem.solutions.length > 0 && (
+                        {!isTikTokOnly &&
+                          problem.solutions &&
+                          problem.solutions.length > 0 && (
                           <div className="mt-3">
                             <h5 className="text-xs font-semibold text-primary mb-2 flex items-center gap-1">
                               <Icons.sparkles className="w-3 h-3" />
@@ -324,13 +433,15 @@ export function ResearchSummary({
                         )}
 
                         {/* Action button */}
-                        <button
-                          onClick={() => onProblemClick(problem)}
-                          className="mt-3 w-full py-2 px-3 bg-fg text-bg rounded-lg text-xs font-medium hover:bg-fg/90 transition-colors flex items-center justify-center gap-2"
-                        >
-                          <Icons.zap className="w-3 h-3" />
-                          Explore this problem
-                        </button>
+                        {!isTikTokOnly && (
+                          <button
+                            onClick={() => onProblemClick(problem)}
+                            className="workspace-btn-primary mt-3 w-full"
+                          >
+                            <Icons.zap className="w-3 h-3" />
+                            Explore this problem
+                          </button>
+                        )}
                       </div>
                     </motion.div>
                   )}
@@ -342,9 +453,11 @@ export function ResearchSummary({
       </div>
 
       {/* Footer */}
-      <div className="px-4 py-3 bg-bg-secondary border-t border-line">
+      <div className="border-t border-line bg-bg-secondary px-4 py-3">
         <p className="text-xs text-fg-muted text-center">
-          💡 Click a problem to start ideation on that specific pain point
+          {isTikTokOnly
+            ? "TikTok findings are attention evidence. Validate intent before entering the Solution phase."
+            : "💡 Click a problem to start ideation on that specific pain point"}
         </p>
       </div>
     </motion.div>

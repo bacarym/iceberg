@@ -7,8 +7,8 @@ import {
 } from "./catalog";
 
 describe("agent catalog", () => {
-  it("exports the full M2 catalog of 8 agents covering all 6 source types", () => {
-    expect(AGENT_CATALOG).toHaveLength(8);
+  it("exports 9 agents covering all 7 source types", () => {
+    expect(AGENT_CATALOG).toHaveLength(9);
     const sourceIds = new Set(AGENT_CATALOG.map((a) => a.sourceId));
     expect(sourceIds).toEqual(
       new Set([
@@ -16,6 +16,7 @@ describe("agent catalog", () => {
         "apify-twitter",
         "apify-youtube",
         "apify-producthunt",
+        "apify-tiktok",
         "hn-algolia",
         "tavily",
       ]),
@@ -39,6 +40,7 @@ describe("agent catalog", () => {
       "apify-twitter",
       "apify-youtube",
       "apify-producthunt",
+      "apify-tiktok",
       "hn-algolia",
       "tavily",
     ]);
@@ -82,5 +84,15 @@ describe("agent catalog", () => {
     expect(discussions.length).toBeGreaterThanOrEqual(2);
     expect(reviews.length).toBeGreaterThanOrEqual(1);
     expect(comparisons.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("includes a deep-only TikTok signal agent", () => {
+    const agent = getAgentById("tiktok-signal-intelligence");
+
+    expect(agent).toMatchObject({
+      name: "TikTok Signal Intelligence",
+      sourceId: "apify-tiktok",
+      availableModes: ["deep"],
+    });
   });
 });

@@ -1,6 +1,6 @@
 import type { SourceItem } from "@/types";
 import type { SourceModule, FetchParams, SourceFetchResult } from "./types";
-import { ApifyClient } from "./apify-client";
+import { ApifyClient, ApifyRequestError } from "./apify-client";
 
 const DEFAULT_ACTOR_ID =
   process.env.APIFY_REDDIT_ACTOR_ID ?? "trudax/reddit-scraper";
@@ -38,9 +38,7 @@ export function createApifyRedditSource(opts?: {
   const actorId = opts?.actorId ?? DEFAULT_ACTOR_ID;
   const clientFactory = (): ClientLike => {
     if (opts?.client) return opts.client;
-    const key = process.env.APIFY_API_KEY;
-    if (!key) throw new Error("APIFY_API_KEY not set in env");
-    return new ApifyClient(key);
+    return ApifyClient.fromEnv();
   };
 
   return {
@@ -78,7 +76,8 @@ export function createApifyRedditSource(opts?: {
         rawItems = result.items as RedditActorItem[];
         computeUnits = result.computeUnits;
       } catch (err) {
-        throw new Error(`apify-reddit fetch failed: ${(err as Error).message}`);
+        if (err instanceof ApifyRequestError) throw err;
+        throw new Error("apify-reddit fetch failed");
       }
 
       const items: SourceItem[] = rawItems

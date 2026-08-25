@@ -1,6 +1,6 @@
 import type { SourceItem } from "@/types";
 import type { SourceModule, FetchParams, SourceFetchResult } from "./types";
-import { ApifyClient } from "./apify-client";
+import { ApifyClient, ApifyRequestError } from "./apify-client";
 
 const DEFAULT_ACTOR_ID =
   process.env.APIFY_YOUTUBE_ACTOR_ID ?? "streamers/youtube-scraper";
@@ -45,9 +45,7 @@ export function createApifyYouTubeSource(opts?: {
   const actorId = opts?.actorId ?? DEFAULT_ACTOR_ID;
   const clientFactory = (): ClientLike => {
     if (opts?.client) return opts.client;
-    const key = process.env.APIFY_API_KEY;
-    if (!key) throw new Error("APIFY_API_KEY not set in env");
-    return new ApifyClient(key);
+    return ApifyClient.fromEnv();
   };
 
   return {
@@ -84,7 +82,8 @@ export function createApifyYouTubeSource(opts?: {
         rawItems = result.items as YouTubeActorItem[];
         computeUnits = result.computeUnits;
       } catch (err) {
-        throw new Error(`apify-youtube fetch failed: ${(err as Error).message}`);
+        if (err instanceof ApifyRequestError) throw err;
+        throw new Error("apify-youtube fetch failed");
       }
 
       const items: SourceItem[] = rawItems

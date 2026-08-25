@@ -1,3 +1,8 @@
+import type { MessageAttachment } from "@/lib/chat-images";
+import type { AppModelId } from "@/lib/llm/models";
+
+export type { MessageAttachment };
+
 // Phase types
 export type Phase = "ideation" | "research" | "solution";
 
@@ -21,6 +26,7 @@ export interface Message {
   timestamp: Date;
   phase: Phase;
   metadata?: MessageMetadata;
+  attachments?: MessageAttachment[];
 }
 
 export interface DocumentUpdate {
@@ -119,6 +125,7 @@ export interface ResearchReport {
   agents: Array<{
     name: string;
     emoji: string;
+    sourceId?: SourceId;
     sourcesCount: number;
     analysis?: {
       intensity: number;
@@ -127,6 +134,7 @@ export interface ResearchReport {
   }>;
   insights: string[];
   topProblems: ResearchProblem[];
+  tiktokAssessment?: TikTokAssessment;
   stats: {
     totalSources: number;
     totalTimeMs: number;
@@ -140,6 +148,7 @@ export interface Project {
   id: string;
   name: string;
   description?: string;
+  modelId?: AppModelId;
   currentPhase: Phase;
   phases: Record<Phase, PhaseStatus>;
   document: Document;
@@ -227,6 +236,7 @@ export type SourceId =
   | "apify-twitter"
   | "apify-youtube"
   | "apify-producthunt"
+  | "apify-tiktok"
   | "hn-algolia"
   | "tavily";
 
@@ -254,7 +264,63 @@ export interface AgentDefinition {
   sourceParams: Record<string, unknown>;
   intensityWeight: number;
   minResultsToBeUseful: number;
+  availableModes?: Array<"quick" | "deep">;
 }
+
+export type TikTokIntentLane =
+  | "pain"
+  | "desire"
+  | "workaround"
+  | "purchase-intent"
+  | "contradiction";
+
+export interface TikTokQueryPlanEntry {
+  id: string;
+  lane: TikTokIntentLane;
+  text: string;
+  language: string;
+  provenance: "llm" | "catalog";
+  recent: {
+    sort: "LATEST";
+    window: "PAST_MONTH";
+  };
+  durable: {
+    sort: "MOST_LIKED";
+    window: "LAST_6_MONTHS";
+  };
+}
+
+export interface TikTokQueryPlan {
+  queries: TikTokQueryPlanEntry[];
+}
+
+export type TikTokEvidenceLevel =
+  | "emerging"
+  | "established"
+  | "declining"
+  | "insufficient";
+
+export interface TikTokSignalFacts {
+  nativeMetricsAvailable: boolean;
+  partial: boolean;
+  videosObserved: number;
+  independentCreators: number;
+  commentsObserved: number;
+  observed: string[];
+  strongestVideoUrls: string[];
+  evidenceLevel: TikTokEvidenceLevel;
+}
+
+export interface TikTokInterpretation {
+  interpreted: string[];
+  contradictions: string[];
+  limitations: string[];
+  toTest: string;
+}
+
+export interface TikTokAssessment
+  extends TikTokSignalFacts,
+    TikTokInterpretation {}
 
 export interface SourceItem {
   title: string;
@@ -284,7 +350,9 @@ export interface AgentRunResult {
     patterns: string[];
     intensity: number;
     summary: string;
+    tiktokInterpretation?: TikTokInterpretation;
   };
+  tiktokSignalFacts?: TikTokSignalFacts;
   warnings?: string[];
   error?: string;
   fallbackUsed?: SourceId;
@@ -299,6 +367,7 @@ export interface PlannedAgent {
   query: string;
   focus: string;
   sourceParamsOverride?: Record<string, unknown>;
+  tiktokQueryPlan?: TikTokQueryPlan;
   status: AgentRunStatus;
   result?: AgentRunResult;
   addedAt: string;
@@ -310,6 +379,8 @@ export interface ResearchRun {
   topic: string;
   context?: string;
   mode: "quick" | "deep";
+  // Optional for backward compatibility with runs persisted before model selection.
+  modelId?: AppModelId;
   status: "draft" | "running" | "done" | "failed" | "partial" | "cancelled";
   agents: PlannedAgent[];
   // v2 M3: previous results kept when a user re-runs an agent with mode "keep-previous".

@@ -40,6 +40,13 @@ describe("cost-estimator", () => {
       expect(yt.costUsd).toBeGreaterThan(reddit.costUsd);
     });
 
+    it("uses the hard $5 ceiling for TikTok deep research", () => {
+      const estimate = estimateAgentCost(makeAgent("a", "apify-tiktok"), "deep");
+
+      expect(estimate.costUsd).toBe(5);
+      expect(estimate.durationSec).toBe(240);
+    });
+
     it("respects the sourceParamsOverride.maxItems override", () => {
       const low = estimateAgentCost(
         makeAgent("a", "apify-reddit", { sourceParamsOverride: { maxItems: 5 } }),

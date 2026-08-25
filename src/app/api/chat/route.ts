@@ -1,11 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
+import {
+  ModelClientError,
+  callModelText,
+  isModelConfigured,
+} from "@/lib/llm/client";
+import {
+  DEFAULT_APP_MODEL_ID,
+  isAppModelId,
+  type AppModelId,
+} from "@/lib/llm/models";
+import { parseConversationMessages } from "@/lib/chat-images";
 import { generateId } from "@/lib/utils";
 
 // Version indicator
 const API_VERSION = "3.0.0";
 const BUILD_TIME = new Date().toISOString();
-
-const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.0-flash";
 
 const SYSTEM_PROMPT = `You are an expert problem discovery coach helping founders find real problems worth solving.
 
@@ -14,6 +23,9 @@ You help entrepreneurs discover and validate ideas. You listen carefully, ask sm
 
 ## GOLDEN RULE: UNDERSTAND BEFORE RESEARCH
 **Never propose research until you've asked at least 2-3 clarifying questions.** The quality of research depends on understanding the user's scope.
+
+## SCREENSHOTS
+The user may attach screenshots or product images. When images are present, look at them carefully. Comment on visible UI, copy, layout, and product clues. Do not invent details that are not visible. If they ask for an opinion, give a concrete critique.
 
 ## CONVERSATION FLOW
 
@@ -364,16 +376,12 @@ When all 5 levels complete:
 ## LANGUAGE
 Match the user's language. Detect the language from the most recent user message and reply in the same language. If the user writes in French, reply in French. If in English, reply in English. If they switch languages mid-conversation, follow the switch. Never force a language.`;
 
-interface Message {
-  role: "user" | "assistant";
-  content: string;
-}
-
 interface RequestBody {
-  messages: Message[];
+  messages: unknown;
+  modelId?: unknown;
   topic?: string;
   phase?: "ideation" | "research" | "solution";
-  researchData?: any;
+  researchData?: unknown;
   selectedProblem?: {
     problem: string;
     intensity: number;
@@ -392,6 +400,17 @@ interface RequestBody {
     }>;
     insights: string[];
   };
+}
+
+function readRequestedModel(
+  value: unknown,
+): { ok: true; modelId: AppModelId } | { ok: false } {
+  if (value === undefined) {
+    return { ok: true, modelId: DEFAULT_APP_MODEL_ID };
+  }
+  return isAppModelId(value)
+    ? { ok: true, modelId: value }
+    : { ok: false };
 }
 
 interface DocumentUpdate {
@@ -539,38 +558,48 @@ export async function GET() {
     status: "ok",
     version: API_VERSION,
     build: BUILD_TIME,
-    model: GEMINI_MODEL,
-    hasApiKey: !!process.env.GEMINI_API_KEY,
+    model: DEFAULT_APP_MODEL_ID,
+    hasApiKey: isModelConfigured(DEFAULT_APP_MODEL_ID),
     hasTavilyKey: !!process.env.TAVILY_API_KEY,
   });
 }
 
 export async function POST(req: NextRequest) {
   try {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
+    const {
+      messages,
+      modelId: requestedModelId,
+      topic,
+      phase = "ideation",
+      researchData,
+      selectedProblem,
+      researchReport,
+    }: RequestBody = await req.json();
+    const requestedModel = readRequestedModel(requestedModelId);
+    if (!requestedModel.ok) {
       return NextResponse.json(
-        { error: "Missing GEMINI_API_KEY" },
-        { status: 500 }
+        { error: "Unsupported model" },
+        { status: 400 },
       );
     }
-
-    const { messages, topic, phase = "ideation", researchData, selectedProblem, researchReport }: RequestBody = await req.json();
+    const modelId = requestedModel.modelId;
+    const parsedMessages = parseConversationMessages(messages ?? []);
+    if (!parsedMessages.ok) {
+      return NextResponse.json(
+        { error: parsedMessages.error },
+        { status: 400 },
+      );
+    }
+    const conversation = parsedMessages.messages;
 
     // If no messages yet, return welcome message
-    if (messages.length === 0) {
+    if (conversation.length === 0) {
       return NextResponse.json({
         message: "I'll help you discover an idea that shows enough potential to pursue further. In this phase, we'll either explore your existing idea or brainstorm new ones based on real problems people are experiencing.\n\nDo you already have an idea in mind, or would you like to explore ideas together?",
         nextStep: "ideation_welcome",
         documentUpdates: [],
       });
     }
-
-    // Build conversation history for Gemini
-    const conversationHistory = messages.map((msg) => ({
-      role: msg.role === "assistant" ? "model" : "user",
-      parts: [{ text: msg.content }],
-    }));
 
     // Select appropriate system prompt based on phase
     let systemPrompt = SYSTEM_PROMPT;
@@ -587,7 +616,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Add conversation state context
-    const userMessageCount = messages.filter(m => m.role === "user").length;
+    const userMessageCount = conversation.filter(m => m.role === "user").length;
     systemWithContext += `\n\n## CONVERSATION STATE
 - This is user message #${userMessageCount}
 - If message count < 3: Focus on CLARIFYING their intent and approach
@@ -673,44 +702,14 @@ ${researchReport.insights?.slice(0, 5).map((insight, i) => `${i + 1}. ${insight}
       systemWithContext += solutionContext;
     }
 
-    const payload = {
-      contents: conversationHistory,
-      systemInstruction: {
-        parts: [{ text: systemWithContext }],
-      },
-      generationConfig: {
+    const message = (
+      await callModelText({
+        modelId,
+        system: systemWithContext,
+        messages: conversation,
         temperature: 0.7,
-        maxOutputTokens: 800,
-        topP: 0.9,
-      },
-    };
-
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${apiKey}`;
-
-    const geminiRes = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-
-    if (!geminiRes.ok) {
-      const errText = await geminiRes.text();
-      console.error("Gemini API error:", errText);
-      return NextResponse.json(
-        { error: "LLM request failed", detail: errText },
-        { status: 500 }
-      );
-    }
-
-    const data = await geminiRes.json();
-    
-    if (data?.candidates?.[0]?.finishReason === "SAFETY") {
-      console.error("Response blocked by safety filters");
-    }
-    
-    const message =
-      data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ||
-      "I couldn't generate a response. Please try again.";
+      })
+    ).trim();
 
     // Extract document updates from the response
     const documentUpdates = extractDocumentUpdates(message, phase);
@@ -752,9 +751,9 @@ ${researchReport.insights?.slice(0, 5).map((insight, i) => `${i + 1}. ${insight}
 
       // Check if user just confirmed after the AI proposed research previously
       const lastAssistantMessage =
-        messages.filter((m) => m.role === "assistant").pop()?.content?.toLowerCase() || "";
+        conversation.filter((m) => m.role === "assistant").pop()?.content?.toLowerCase() || "";
       const lastUserMessage =
-        messages.filter((m) => m.role === "user").pop()?.content?.toLowerCase().trim() || "";
+        conversation.filter((m) => m.role === "user").pop()?.content?.toLowerCase().trim() || "";
 
       const previousAssistantProposed = researchProposalPatterns.some((p) =>
         lastAssistantMessage.includes(p),
@@ -775,9 +774,13 @@ ${researchReport.insights?.slice(0, 5).map((insight, i) => `${i + 1}. ${insight}
       nextStep, 
       nextPhase,
       documentUpdates,
-      _debug: { version: API_VERSION, model: GEMINI_MODEL, phase, userMessageCount } 
+      _debug: { version: API_VERSION, model: modelId, phase, userMessageCount }
     });
   } catch (error) {
+    if (error instanceof ModelClientError) {
+      const status = error.code === "configuration" ? 503 : 502;
+      return NextResponse.json({ error: error.message }, { status });
+    }
     console.error("/api/chat error", error);
     return NextResponse.json({ error: "Unexpected error" }, { status: 500 });
   }

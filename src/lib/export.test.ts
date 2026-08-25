@@ -1,6 +1,27 @@
 import { describe, it, expect } from "vitest";
-import { backlogToMarkdown, generateBriefPDFHTML } from "./export";
-import type { Backlog, Brief } from "@/types";
+import {
+  backlogToMarkdown,
+  generateBriefPDFHTML,
+  generatePlainText,
+  generateWordHTML,
+} from "./export";
+import type { Backlog, Brief, Document } from "@/types";
+
+const researchDoc: Document = {
+  id: "d1",
+  projectName: "Alpha",
+  createdAt: new Date("2026-04-24T10:00:00.000Z"),
+  updatedAt: new Date("2026-04-24T10:00:00.000Z"),
+  sections: [
+    {
+      id: "s1",
+      phase: "ideation",
+      title: "Core Problem",
+      order: 1,
+      content: [{ id: "c1", type: "text", value: "People waste time." }],
+    },
+  ],
+};
 
 const backlog: Backlog = {
   id: "bk1",
@@ -27,6 +48,25 @@ const backlog: Backlog = {
     },
   ],
 };
+
+describe("document text and Word exports", () => {
+  it("writes a plain-text document without markdown markers", () => {
+    const text = generatePlainText(researchDoc);
+    expect(text).toContain("Alpha");
+    expect(text).toContain("Core Problem");
+    expect(text).toContain("People waste time.");
+    expect(text).not.toContain("# Alpha");
+    expect(text).not.toContain("### Core Problem");
+  });
+
+  it("wraps the paper HTML as a Word-compatible document", () => {
+    const html = generateWordHTML(researchDoc);
+    expect(html).toContain("xmlns:w=");
+    expect(html).toContain("Alpha");
+    expect(html).toContain("Core Problem");
+    expect(html).toContain("People waste time.");
+  });
+});
 
 describe("backlogToMarkdown", () => {
   it("groups stories by priority (P0 first, then P1)", () => {

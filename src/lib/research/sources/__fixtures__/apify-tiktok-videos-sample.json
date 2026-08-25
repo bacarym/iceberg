@@ -1,0 +1,39 @@
+[
+  {
+    "id": "7543693751290481942",
+    "text": "A practical budgeting workflow #budgeting",
+    "createTimeISO": "2026-08-18T17:44:35.000Z",
+    "isAd": false,
+    "authorMeta": {
+      "id": "6733984297591636998",
+      "name": "budget_creator",
+      "privateAccount": false
+    },
+    "webVideoUrl": "https://www.tiktok.com/@budget_creator/video/7543693751290481942",
+    "diggCount": 23400,
+    "shareCount": 145,
+    "playCount": 145900,
+    "collectCount": 1637,
+    "commentCount": 46,
+    "hashtags": [
+      {
+        "id": "1",
+        "name": "budgeting"
+      }
+    ]
+  },
+  {
+    "id": "7534061113365859586",
+    "text": "I wish there was an easier way to plan expenses",
+    "authorMeta.id": "7002169437214213125",
+    "authorMeta.name": "expense_creator",
+    "authorMeta.privateAccount": false,
+    "diggCount": 5344,
+    "shareCount": 701,
+    "playCount": 55700,
+    "commentCount": 24,
+    "collectCount": 291,
+    "createTimeISO": "2026-08-02T18:45:03.000Z",
+    "webVideoUrl": "https://www.tiktok.com/@expense_creator/video/7534061113365859586"
+  }
+]

@@ -2,8 +2,27 @@
 
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
+import {
+  resolveAppModelIdStrict,
+  type AppModelId,
+} from "@/lib/llm/models";
+import {
+  messagesToApiPayload,
+  type ChatRetryDraft,
+  type MessageAttachment,
+} from "@/lib/chat-images";
 import { generateId } from "@/lib/utils";
+import { productSpecToDocumentText } from "@/lib/format-document-content";
+import { shouldRejectIdeationWelcome } from "@/lib/ideation-welcome";
 import type { Project, Phase, Message, Document, DocumentSection, DocumentContent, ResearchReport, ResearchProblem, SolutionState, ProductSpec, AgentDefinition } from "@/types";
+
+type ChatErrorKind = "welcome" | "message";
+
+interface ProjectChatError {
+  message: string;
+  kind: ChatErrorKind;
+  failedMessageId: string | null;
+}
 
 interface ProjectState {
   // Multi-project support
@@ -12,8 +31,13 @@ interface ProjectState {
   
   // UI State
   isLoading: boolean;
+  loadingProjectIds: string[];
+  chatErrorsByProject: Record<string, ProjectChatError>;
+  welcomeAttemptedProjectIds: string[];
+  welcomePendingProjectIds: string[];
   isSidebarCollapsed: boolean;
   isDocumentPanelCollapsed: boolean;
+  openDocumentSectionTitle: string | null;
   welcomeSent: boolean;
   topic: string;
   selectedProblem: ResearchProblem | null; // Problem selected for ideation
@@ -25,7 +49,9 @@ interface ProjectState {
   getCurrentProject: () => Project | null;
 
   // Project Actions
-  createProject: (name: string) => string;
+  createProject: (name: string, modelId?: AppModelId) => string;
+  setProjectModel: (modelId: AppModelId) => void;
+  getProjectModel: () => AppModelId;
   loadProject: (projectId: string) => void;
   deleteProject: (projectId: string) => void;
   
@@ -36,13 +62,18 @@ interface ProjectState {
   
   // Message Actions
   addMessage: (role: Message["role"], content: string, metadata?: Message["metadata"]) => void;
-  processUserMessage: (content: string) => Promise<void>;
+  addMessageToProject: (projectId: string, role: Message["role"], content: string, metadata?: Message["metadata"]) => void;
+  processUserMessage: (content: string, attachments?: MessageAttachment[]) => Promise<void>;
   sendWelcomeMessage: () => Promise<void>;
+  retryWelcomeMessage: () => Promise<void>;
+  prepareChatRetry: () => ChatRetryDraft | null;
   
   // Document Actions
   updateDocument: (sectionId: string, content: DocumentSection["content"]) => void;
   updateDocumentByTitle: (title: string, content: DocumentContent[]) => void;
+  updateDocumentByTitleForProject: (projectId: string, title: string, content: DocumentContent[]) => void;
   addDocumentSection: (phase: Phase, title: string) => string;
+  clearDocumentContent: () => void;
   
   // Research Actions
   setResearchReport: (report: ResearchReport) => void;
@@ -62,11 +93,13 @@ interface ProjectState {
 
   // Brief Actions (Solution finalization)
   setBrief: (brief: import("@/types").Brief) => void;
+  setBriefForProject: (projectId: string, brief: import("@/types").Brief) => void;
   getBrief: () => import("@/types").Brief | undefined;
   clearBrief: () => void;
 
   // Backlog Actions (Solution finalization — Scoping)
   setBacklog: (backlog: import("@/types").Backlog) => void;
+  setBacklogForProject: (projectId: string, backlog: import("@/types").Backlog) => void;
   getBacklog: () => import("@/types").Backlog | undefined;
   updateStory: (storyId: string, patch: Partial<import("@/types").BacklogStory>) => void;
   splitStory: (storyId: string, newStories: import("@/types").BacklogStory[]) => void;
@@ -77,14 +110,19 @@ interface ProjectState {
   setSelectedProblem: (problem: ResearchProblem | null) => void;
   getSelectedProblem: () => ResearchProblem | null;
   setSolutionState: (state: SolutionState) => void;
+  setSolutionStateForProject: (projectId: string, state: SolutionState) => void;
   getSolutionState: () => SolutionState | undefined;
   setProductSpec: (spec: ProductSpec) => void;
+  setProductSpecForProject: (projectId: string, spec: ProductSpec) => void;
   getProductSpec: () => ProductSpec | undefined;
   
   // UI Actions
   toggleSidebar: () => void;
   toggleDocumentPanel: () => void;
-  setLoading: (loading: boolean) => void;
+  openDocumentSection: (title: string | null) => void;
+  setLoading: (loading: boolean, projectId?: string) => void;
+  getChatErrorForProject: (projectId?: string) => ProjectChatError | null;
+  clearChatError: (projectId?: string) => void;
 }
 
 const createInitialDocument = (projectName: string): Document => ({
@@ -106,6 +144,28 @@ const createInitialDocument = (projectName: string): Document => ({
   ],
 });
 
+const CHAT_ERROR_MESSAGE =
+  "I couldn't finish that answer. Retry to try again.";
+
+async function requestWelcomeMessage(
+  project: Project,
+  topic: string,
+): Promise<string> {
+  const res = await fetch("/api/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      messages: [],
+      topic: topic || project.name,
+      modelId: resolveAppModelIdStrict(project.modelId),
+    }),
+  });
+
+  if (!res.ok) throw new Error("LLM welcome failed");
+  const data = (await res.json()) as { message: string };
+  return data.message;
+}
+
 // Helper to serialize dates for storage
 const serializeProject = (project: Project): Project => ({
   ...project,
@@ -122,6 +182,90 @@ const serializeProject = (project: Project): Project => ({
   })),
 });
 
+function canSendIdeationWelcome(project: Project): boolean {
+  return project.currentPhase === "ideation" && project.messages.length === 0;
+}
+
+function createProjectMessage(
+  role: Message["role"],
+  content: string,
+  phase: Phase,
+  metadata?: Message["metadata"],
+  attachments?: Message["attachments"],
+): Message {
+  return {
+    id: generateId(),
+    role,
+    content,
+    timestamp: new Date(),
+    phase,
+    metadata,
+    ...(attachments?.length ? { attachments } : {}),
+  };
+}
+
+function appendDocumentContent(
+  project: Project,
+  title: string,
+  content: DocumentContent[],
+): Project {
+  const now = new Date();
+  const matchingSection = project.document.sections.find(
+    (section) =>
+      section.title.toLowerCase().includes(title.toLowerCase()) ||
+      title.toLowerCase().includes(section.title.toLowerCase()),
+  );
+  const sections = matchingSection
+    ? project.document.sections.map((section) =>
+        section.id === matchingSection.id
+          ? { ...section, content: [...section.content, ...content] }
+          : section,
+      )
+    : [
+        ...project.document.sections,
+        {
+          id: generateId(),
+          phase: project.currentPhase,
+          title,
+          content: [...content],
+          order: project.document.sections.length + 1,
+        } satisfies DocumentSection,
+      ];
+
+  return {
+    ...project,
+    document: { ...project.document, sections, updatedAt: now },
+    updatedAt: now,
+  };
+}
+
+function moveProjectToPhase(project: Project, phase: Phase): Project {
+  const phases = { ...project.phases };
+  if (phase === "research") {
+    phases.ideation = "completed";
+    phases.research = "current";
+  } else if (phase === "solution") {
+    phases.ideation = "completed";
+    phases.research = "completed";
+    phases.solution = "current";
+  }
+  return {
+    ...project,
+    phases,
+    currentPhase: phase,
+    updatedAt: new Date(),
+  };
+}
+
+function withoutProjectKey<T>(
+  entries: Record<string, T>,
+  projectId: string,
+): Record<string, T> {
+  const { [projectId]: removed, ...remaining } = entries;
+  void removed;
+  return remaining;
+}
+
 export const useProjectStore = create<ProjectState>()(
   persist(
     (set, get) => ({
@@ -129,8 +273,13 @@ export const useProjectStore = create<ProjectState>()(
       projects: [],
       currentProjectId: null,
       isLoading: false,
+      loadingProjectIds: [],
+      chatErrorsByProject: {},
+      welcomeAttemptedProjectIds: [],
+      welcomePendingProjectIds: [],
       isSidebarCollapsed: false,
       isDocumentPanelCollapsed: false,
+      openDocumentSectionTitle: null,
       welcomeSent: false,
       topic: "",
       selectedProblem: null,
@@ -145,12 +294,13 @@ export const useProjectStore = create<ProjectState>()(
       },
 
       // Create a new project
-      createProject: (name) => {
+      createProject: (name, modelId) => {
         const initialPhase: Phase = "ideation";
         
         const newProject: Project = {
           id: generateId(),
           name,
+          modelId: resolveAppModelIdStrict(modelId),
           currentPhase: initialPhase,
           phases: {
             ideation: "current",
@@ -163,69 +313,217 @@ export const useProjectStore = create<ProjectState>()(
           updatedAt: new Date(),
         };
         
-        set(state => ({ 
+        set(state => ({
           projects: [newProject, ...state.projects],
           currentProjectId: newProject.id,
-          welcomeSent: false, 
-          topic: "" 
+          isLoading: state.loadingProjectIds.includes(newProject.id),
+          welcomeSent: false,
+          topic: "",
         }));
 
         return newProject.id;
       },
 
+      setProjectModel: (modelId) => {
+        const { currentProjectId } = get();
+        if (!currentProjectId) return;
+
+        set((state) => ({
+          projects: state.projects.map((project) =>
+            project.id === currentProjectId
+              ? { ...project, modelId, updatedAt: new Date() }
+              : project,
+          ),
+        }));
+      },
+
+      getProjectModel: () => {
+        const project = get().getCurrentProject();
+        return resolveAppModelIdStrict(project?.modelId);
+      },
+
       // Load an existing project
       loadProject: (projectId) => {
-        const project = get().projects.find(p => p.id === projectId);
-        if (project) {
-          set({ 
-            currentProjectId: projectId, 
-            welcomeSent: project.messages.length > 0,
-            topic: project.name
-          });
-        }
+        set((state) => {
+          const project = state.projects.find((candidate) => candidate.id === projectId);
+          if (!project) return state;
+          return {
+            currentProjectId: projectId,
+            isLoading: state.loadingProjectIds.includes(projectId),
+            welcomeSent:
+              state.welcomeAttemptedProjectIds.includes(projectId) ||
+              project.messages.length > 0,
+            topic: project.name,
+          };
+        });
       },
 
       // Delete a project
       deleteProject: (projectId) => {
-        set(state => ({
-          projects: state.projects.filter(p => p.id !== projectId),
-          currentProjectId: state.currentProjectId === projectId ? null : state.currentProjectId,
-        }));
+        set(state => {
+          const currentProjectId =
+            state.currentProjectId === projectId
+              ? null
+              : state.currentProjectId;
+          const loadingProjectIds = state.loadingProjectIds.filter(
+            (pendingProjectId) => pendingProjectId !== projectId,
+          );
+          const welcomeAttemptedProjectIds =
+            state.welcomeAttemptedProjectIds.filter(
+              (attemptedProjectId) => attemptedProjectId !== projectId,
+            );
+          const welcomePendingProjectIds =
+            state.welcomePendingProjectIds.filter(
+              (pendingProjectId) => pendingProjectId !== projectId,
+            );
+          return {
+            projects: state.projects.filter(p => p.id !== projectId),
+            currentProjectId,
+            loadingProjectIds,
+            welcomeAttemptedProjectIds,
+            welcomePendingProjectIds,
+            chatErrorsByProject: withoutProjectKey(
+              state.chatErrorsByProject,
+              projectId,
+            ),
+            isLoading:
+              currentProjectId !== null &&
+              loadingProjectIds.includes(currentProjectId),
+          };
+        });
       },
 
       setTopic: (topic) => set({ topic }),
 
       sendWelcomeMessage: async () => {
-        const { welcomeSent, getCurrentProject, setLoading, topic } = get();
+        const { getCurrentProject, setLoading, topic } = get();
         const project = getCurrentProject();
-        if (welcomeSent || !project) return;
+        if (
+          !project ||
+          !canSendIdeationWelcome(project) ||
+          get().welcomeAttemptedProjectIds.includes(project.id) ||
+          get().welcomePendingProjectIds.includes(project.id) ||
+          get().loadingProjectIds.includes(project.id)
+        ) {
+          return;
+        }
+        const requestProjectId = project.id;
+        const requestTopic = topic;
 
-        set({ welcomeSent: true });
-        setLoading(true);
+        set((state) => ({
+          welcomeSent: true,
+          welcomeAttemptedProjectIds: Array.from(
+            new Set([
+              ...state.welcomeAttemptedProjectIds,
+              requestProjectId,
+            ]),
+          ),
+          welcomePendingProjectIds: Array.from(
+            new Set([...state.welcomePendingProjectIds, requestProjectId]),
+          ),
+          chatErrorsByProject: withoutProjectKey(
+            state.chatErrorsByProject,
+            requestProjectId,
+          ),
+        }));
+        setLoading(true, requestProjectId);
 
         try {
-          const res = await fetch("/api/chat", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ 
-              messages: [],
-              topic: topic || project.name
-            }),
-          });
-
-          if (!res.ok) throw new Error("LLM welcome failed");
-          const data = await res.json();
-
-          get().addMessage("assistant", data.message);
-        } catch (err) {
-          get().addMessage("assistant", "Hey! I'm here to help you discover real user problems. What topic or industry are you interested in exploring?");
+          const message = await requestWelcomeMessage(project, requestTopic);
+          get().addMessageToProject(
+            requestProjectId,
+            "assistant",
+            message,
+          );
+          set((state) => ({
+            chatErrorsByProject: withoutProjectKey(
+              state.chatErrorsByProject,
+              requestProjectId,
+            ),
+          }));
+        } catch {
+          set((state) => ({
+            chatErrorsByProject: {
+              ...state.chatErrorsByProject,
+              [requestProjectId]: {
+                message: CHAT_ERROR_MESSAGE,
+                kind: "welcome",
+                failedMessageId: null,
+              },
+            },
+          }));
         } finally {
-          setLoading(false);
+          set((state) => ({
+            welcomePendingProjectIds:
+              state.welcomePendingProjectIds.filter(
+                (projectId) => projectId !== requestProjectId,
+              ),
+          }));
+          setLoading(false, requestProjectId);
+        }
+      },
+
+      retryWelcomeMessage: async () => {
+        const { getCurrentProject, setLoading, topic } = get();
+        const project = getCurrentProject();
+        const projectError = project
+          ? get().chatErrorsByProject[project.id]
+          : undefined;
+        if (
+          !project ||
+          !canSendIdeationWelcome(project) ||
+          projectError?.kind !== "welcome" ||
+          get().welcomePendingProjectIds.includes(project.id) ||
+          get().loadingProjectIds.includes(project.id)
+        ) {
+          return;
+        }
+        const requestProjectId = project.id;
+        const requestTopic = topic;
+
+        set((state) => ({
+          welcomeSent: true,
+          welcomePendingProjectIds: Array.from(
+            new Set([...state.welcomePendingProjectIds, requestProjectId]),
+          ),
+          chatErrorsByProject: withoutProjectKey(
+            state.chatErrorsByProject,
+            requestProjectId,
+          ),
+        }));
+        setLoading(true, requestProjectId);
+
+        try {
+          const message = await requestWelcomeMessage(project, requestTopic);
+          get().addMessageToProject(
+            requestProjectId,
+            "assistant",
+            message,
+          );
+        } catch {
+          set((state) => ({
+            chatErrorsByProject: {
+              ...state.chatErrorsByProject,
+              [requestProjectId]: {
+                message: CHAT_ERROR_MESSAGE,
+                kind: "welcome",
+                failedMessageId: null,
+              },
+            },
+          }));
+        } finally {
+          set((state) => ({
+            welcomePendingProjectIds:
+              state.welcomePendingProjectIds.filter(
+                (projectId) => projectId !== requestProjectId,
+              ),
+          }));
+          setLoading(false, requestProjectId);
         }
       },
 
       setPhase: (phase) => {
-        const { currentProjectId, projects } = get();
+        const { currentProjectId } = get();
         if (!currentProjectId) return;
 
         set(state => ({
@@ -281,177 +579,348 @@ export const useProjectStore = create<ProjectState>()(
       },
 
       addMessage: (role, content, metadata) => {
-        const { currentProjectId, getCurrentProject } = get();
-        const project = getCurrentProject();
-        if (!currentProjectId || !project) return;
-
-        const message: Message = {
-          id: generateId(),
+        const { currentProjectId } = get();
+        if (!currentProjectId) return;
+        get().addMessageToProject(
+          currentProjectId,
           role,
           content,
-          timestamp: new Date(),
-          phase: project.currentPhase,
           metadata,
-        };
+        );
+      },
 
-        set(state => ({
-          projects: state.projects.map(p => 
-            p.id === currentProjectId 
-              ? { ...p, messages: [...p.messages, message], updatedAt: new Date() }
-              : p
-          ),
+      addMessageToProject: (projectId, role, content, metadata) => {
+        set((state) => ({
+          projects: state.projects.map((project) => {
+            if (project.id !== projectId) return project;
+            if (shouldRejectIdeationWelcome(project, role, content)) {
+              return project;
+            }
+            const message = createProjectMessage(
+              role,
+              content,
+              project.currentPhase,
+              metadata,
+            );
+            return {
+              ...project,
+              messages: [...project.messages, message],
+              updatedAt: new Date(),
+            };
+          }),
         }));
       },
 
-      processUserMessage: async (content: string) => {
-        const { getCurrentProject, addMessage, setLoading, topic, updateDocumentByTitle } = get();
-        const project = getCurrentProject();
-        if (!project) return;
-
-        addMessage("user", content);
-        setLoading(true);
-
-        // Extract topic from first user message if not set
-        if (!topic && project.messages.length === 1) {
-          set({ topic: content });
+      prepareChatRetry: () => {
+        const { currentProjectId, projects, chatErrorsByProject } = get();
+        const projectError = currentProjectId
+          ? chatErrorsByProject[currentProjectId]
+          : undefined;
+        if (
+          !currentProjectId ||
+          projectError?.kind !== "message"
+        ) {
+          return null;
         }
 
+        const currentProject = projects.find(
+          (project) => project.id === currentProjectId,
+        );
+        const failedMessage = currentProject?.messages.find(
+          (message) => message.id === projectError.failedMessageId,
+        );
+        if (
+          !currentProject ||
+          failedMessage?.role !== "user" ||
+          failedMessage.id !== projectError.failedMessageId
+        ) {
+          set((state) => ({
+            chatErrorsByProject: withoutProjectKey(
+              state.chatErrorsByProject,
+              currentProjectId,
+            ),
+          }));
+          return null;
+        }
+
+        set((state) => ({
+          chatErrorsByProject: withoutProjectKey(
+            state.chatErrorsByProject,
+            currentProjectId,
+          ),
+          projects: state.projects.map((project) =>
+            project.id === currentProject.id
+              ? {
+                  ...project,
+                  messages: project.messages.filter(
+                    (message) => message.id !== failedMessage.id,
+                  ),
+                  updatedAt: new Date(),
+                }
+              : project,
+          ),
+        }));
+        return {
+          content: failedMessage.content,
+          ...(failedMessage.attachments?.length
+            ? { attachments: failedMessage.attachments }
+            : {}),
+        };
+      },
+
+      processUserMessage: async (content: string, attachments?: MessageAttachment[]) => {
+        const requestState = get();
+        const project = requestState.getCurrentProject();
+        if (
+          !project ||
+          requestState.loadingProjectIds.includes(project.id)
+        ) {
+          return;
+        }
+        if (!content.trim() && !attachments?.length) {
+          return;
+        }
+
+        const requestProjectId = project.id;
+        const requestPhase = project.currentPhase;
+        const requestTopic = requestState.topic || content;
+        const selectedProblem = requestState.selectedProblem;
+        const researchReport = project.researchReport;
+        const userMessage = createProjectMessage(
+          "user",
+          content,
+          requestPhase,
+          undefined,
+          attachments,
+        );
+        const requestProject = {
+          ...project,
+          messages: [...project.messages, userMessage],
+        };
+
+        set((state) => ({
+          projects: state.projects.map((candidate) =>
+            candidate.id === requestProjectId
+              ? {
+                  ...candidate,
+                  messages: [...candidate.messages, userMessage],
+                  updatedAt: new Date(),
+                }
+              : candidate,
+          ),
+          ...(!requestState.topic && project.messages.length === 1
+            ? { topic: content }
+            : {}),
+          chatErrorsByProject: withoutProjectKey(
+            state.chatErrorsByProject,
+            requestProjectId,
+          ),
+        }));
+        requestState.setLoading(true, requestProjectId);
+
         try {
-          const currentProject = get().getCurrentProject();
-          if (!currentProject) return;
-
-          // Get research context
-          const { getResearchReport, getSelectedProblem, getSolutionState, setSolutionState, setProductSpec } = get();
-          const selectedProblem = getSelectedProblem();
-          const researchReport = getResearchReport();
-
-          // Use specialized API for solution phase
-          if (currentProject.currentPhase === "solution") {
-            // Get only solution phase messages for context
-            const solutionMessages = currentProject.messages
-              .filter(m => m.phase === "solution")
-              .map((m) => ({
-                role: m.role as "user" | "assistant",
-                content: m.content,
-              }));
-
-            // Build FULL research context for solution API - include everything!
+          const requestModelId = resolveAppModelIdStrict(project.modelId);
+          if (requestPhase === "solution") {
+            const solutionOnly = requestProject.messages.filter(
+              (message) => message.phase === "solution",
+            );
+            const followUp =
+              project.solutionState?.isComplete === true ||
+              Boolean(project.productSpec) ||
+              Boolean(project.brief?.markdown);
+            const recentSolution = followUp
+              ? solutionOnly.slice(-16).map((message, index, all) =>
+                  index === all.length - 1
+                    ? message
+                    : { ...message, attachments: undefined },
+                )
+              : solutionOnly;
+            const solutionMessages = await messagesToApiPayload(
+              recentSolution.filter(
+                (message) =>
+                  message.content.trim().length > 0 ||
+                  Boolean(message.attachments?.length),
+              ),
+            );
             const researchContext = {
-              selectedProblem: selectedProblem ? {
-                problem: selectedProblem.problem,
-                intensity: selectedProblem.intensity,
-                evidence: selectedProblem.evidence,
-                quote: selectedProblem.quote,
-                solutions: selectedProblem.solutions,
-                mentions: selectedProblem.mentions,
-              } : undefined,
-              researchReport: researchReport ? {
-                title: researchReport.title || get().topic || "",
-                fullReport: researchReport.report, // The complete Markdown report
-                topProblems: researchReport.topProblems || [],
-                insights: researchReport.insights || [],
-                agents: researchReport.agents?.map(a => ({
-                  name: a.name,
-                  sourcesCount: a.sourcesCount,
-                  analysis: a.analysis,
-                })) || [],
-                stats: researchReport.stats,
-              } : undefined,
+              selectedProblem: selectedProblem
+                ? {
+                    problem: selectedProblem.problem,
+                    intensity: selectedProblem.intensity,
+                    evidence: selectedProblem.evidence,
+                    quote: selectedProblem.quote,
+                    solutions: selectedProblem.solutions,
+                    mentions: selectedProblem.mentions,
+                  }
+                : undefined,
+              researchReport: researchReport
+                ? {
+                    title: researchReport.title || requestTopic,
+                    fullReport: researchReport.report,
+                    topProblems: researchReport.topProblems || [],
+                    insights: researchReport.insights || [],
+                    agents:
+                      researchReport.agents?.map((agent) => ({
+                        name: agent.name,
+                        sourcesCount: agent.sourcesCount,
+                        analysis: agent.analysis,
+                      })) || [],
+                    stats: researchReport.stats,
+                  }
+                : undefined,
             };
-
-            // Get current solution state
-            const currentSolutionState = getSolutionState();
-
             const res = await fetch("/api/solution/analyze", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
                 messages: solutionMessages,
-                currentState: currentSolutionState || null,
+                currentState: project.solutionState || null,
                 researchContext,
+                modelId: requestModelId,
+                ...(project.productSpec
+                  ? { productSpec: project.productSpec }
+                  : {}),
+                ...(project.brief?.markdown
+                  ? { briefMarkdown: project.brief.markdown }
+                  : {}),
               }),
             });
 
             if (!res.ok) throw new Error("Solution analysis failed");
             const data = await res.json();
-
-            addMessage("assistant", data.message);
-
-            // Update solution state
-            if (data.state) {
-              setSolutionState(data.state);
-            }
-
-            // Save product spec if complete
-            if (data.analysis?.isAllComplete && data.analysis?.productSpec) {
-              setProductSpec(data.analysis.productSpec);
-              
-              // Also save to document
-              updateDocumentByTitle("Product Spec", [{
-                id: Math.random().toString(36).slice(2),
-                type: "text",
-                value: JSON.stringify(data.analysis.productSpec, null, 2)
-              }]);
-            }
-
-          } else {
-            // Use standard chat API for other phases
-            const conversationMessages = currentProject.messages.map((m) => ({
-              role: m.role as "user" | "assistant",
-              content: m.content,
+            const assistantMessage = createProjectMessage(
+              "assistant",
+              data.message,
+              requestPhase,
+            );
+            set((state) => ({
+              projects: state.projects.map((candidate) => {
+                if (candidate.id !== requestProjectId) return candidate;
+                let nextProject: Project = {
+                  ...candidate,
+                  messages: [...candidate.messages, assistantMessage],
+                  ...(data.state ? { solutionState: data.state } : {}),
+                  updatedAt: new Date(),
+                };
+                if (
+                  data.analysis?.isAllComplete &&
+                  data.analysis?.productSpec
+                ) {
+                  nextProject = {
+                    ...nextProject,
+                    productSpec: data.analysis.productSpec,
+                  };
+                  nextProject = appendDocumentContent(
+                    nextProject,
+                    "Product Spec",
+                    [
+                      {
+                        id: generateId(),
+                        type: "text",
+                        value: productSpecToDocumentText(
+                          data.analysis.productSpec,
+                        ),
+                      },
+                    ],
+                  );
+                }
+                return nextProject;
+              }),
             }));
-
-            // Build research report summary for API
-            const researchReportForApi = researchReport ? {
-              title: researchReport.title || get().topic || "",
-              topProblems: researchReport.topProblems || [],
-              insights: researchReport.insights || [],
-            } : undefined;
-
+          } else {
+            const conversationMessages = await messagesToApiPayload(
+              requestProject.messages,
+            );
+            const researchReportForApi = researchReport
+              ? {
+                  title: researchReport.title || requestTopic,
+                  topProblems: researchReport.topProblems || [],
+                  insights: researchReport.insights || [],
+                }
+              : undefined;
             const res = await fetch("/api/chat", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ 
+              body: JSON.stringify({
                 messages: conversationMessages,
-                topic: get().topic || content,
-                phase: currentProject.currentPhase,
+                topic: requestTopic,
+                phase: requestPhase,
                 selectedProblem: selectedProblem || undefined,
                 researchReport: researchReportForApi,
+                modelId: requestModelId,
               }),
             });
 
             if (!res.ok) throw new Error("LLM message failed");
             const data = await res.json();
-
-            // Defensive guard: don't append an assistant message that's
-            // exactly identical to the previous one (defends against LLM
-            // returning the same canned text on repeat turns in research
-            // phase before research data is available).
-            const prev = currentProject.messages.filter(m => m.role === "assistant").slice(-1)[0];
-            const isExactDuplicate = prev && typeof data.message === "string" && prev.content.trim() === data.message.trim();
-            if (!isExactDuplicate) {
-              addMessage("assistant", data.message);
-            }
-
-            // Auto-update document if documentUpdates are returned
-            if (data.documentUpdates && Array.isArray(data.documentUpdates)) {
-              data.documentUpdates.forEach((update: { title: string; content: DocumentContent[] }) => {
-                updateDocumentByTitle(update.title, update.content);
-              });
-            }
-
-            // Handle phase transition
-            if (data.nextPhase === "research") {
-              const { setPhase } = get();
-              setPhase("research");
-            }
+            set((state) => ({
+              projects: state.projects.map((candidate) => {
+                if (candidate.id !== requestProjectId) return candidate;
+                const previousAssistant = candidate.messages
+                  .filter((message) => message.role === "assistant")
+                  .at(-1);
+                const isExactDuplicate =
+                  previousAssistant &&
+                  typeof data.message === "string" &&
+                  previousAssistant.content.trim() === data.message.trim();
+                let nextProject = isExactDuplicate
+                  ? candidate
+                  : {
+                      ...candidate,
+                      messages: [
+                        ...candidate.messages,
+                        createProjectMessage(
+                          "assistant",
+                          data.message,
+                          requestPhase,
+                        ),
+                      ],
+                      updatedAt: new Date(),
+                    };
+                if (Array.isArray(data.documentUpdates)) {
+                  nextProject = data.documentUpdates.reduce(
+                    (
+                      updatedProject: Project,
+                      update: {
+                        title: string;
+                        content: DocumentContent[];
+                      },
+                    ) =>
+                      appendDocumentContent(
+                        updatedProject,
+                        update.title,
+                        update.content,
+                      ),
+                    nextProject,
+                  );
+                }
+                if (data.nextPhase === "research") {
+                  nextProject = moveProjectToPhase(nextProject, "research");
+                }
+                return nextProject;
+              }),
+            }));
           }
-
+          set((state) => ({
+            chatErrorsByProject: withoutProjectKey(
+              state.chatErrorsByProject,
+              requestProjectId,
+            ),
+          }));
         } catch (err) {
           console.error("Process message error:", err);
-          addMessage("assistant", "I had trouble processing that. Could you rephrase?");
+          set((state) => ({
+            chatErrorsByProject: {
+              ...state.chatErrorsByProject,
+              [requestProjectId]: {
+                message: CHAT_ERROR_MESSAGE,
+                kind: "message",
+                failedMessageId: userMessage.id,
+              },
+            },
+          }));
         } finally {
-          setLoading(false);
+          requestState.setLoading(false, requestProjectId);
         }
       },
 
@@ -477,58 +946,22 @@ export const useProjectStore = create<ProjectState>()(
       },
 
       updateDocumentByTitle: (title, content) => {
-        const { currentProjectId, getCurrentProject } = get();
-        const project = getCurrentProject();
-        if (!currentProjectId || !project) return;
-
-        // Find section by title (case insensitive partial match)
-        const section = project.document.sections.find(
-          s => s.title.toLowerCase().includes(title.toLowerCase()) ||
-               title.toLowerCase().includes(s.title.toLowerCase())
-        );
-
-        if (section) {
-          set(state => ({
-            projects: state.projects.map(p => {
-              if (p.id !== currentProjectId) return p;
-
-              const sections = p.document.sections.map((s) =>
-                s.id === section.id
-                  ? { ...s, content: [...s.content, ...content] }
-                  : s
-              );
-
-              return {
-                ...p,
-                document: { ...p.document, sections, updatedAt: new Date() },
-                updatedAt: new Date(),
-              };
-            }),
-          }));
-          return;
-        }
-
-        // Auto-create missing section under the current phase
-        const newSection: DocumentSection = {
-          id: generateId(),
-          phase: project.currentPhase,
+        const { currentProjectId } = get();
+        if (!currentProjectId) return;
+        get().updateDocumentByTitleForProject(
+          currentProjectId,
           title,
-          content: [...content],
-          order: project.document.sections.length + 1,
-        };
-        set(state => ({
-          projects: state.projects.map(p => {
-            if (p.id !== currentProjectId) return p;
-            return {
-              ...p,
-              document: {
-                ...p.document,
-                sections: [...p.document.sections, newSection],
-                updatedAt: new Date(),
-              },
-              updatedAt: new Date(),
-            };
-          }),
+          content,
+        );
+      },
+
+      updateDocumentByTitleForProject: (projectId, title, content) => {
+        set((state) => ({
+          projects: state.projects.map((project) =>
+            project.id === projectId
+              ? appendDocumentContent(project, title, content)
+              : project,
+          ),
         }));
       },
 
@@ -562,6 +995,29 @@ export const useProjectStore = create<ProjectState>()(
         }));
 
         return newSection.id;
+      },
+
+      clearDocumentContent: () => {
+        const { currentProjectId } = get();
+        if (!currentProjectId) return;
+
+        set((state) => ({
+          projects: state.projects.map((project) => {
+            if (project.id !== currentProjectId) return project;
+            return {
+              ...project,
+              document: {
+                ...project.document,
+                sections: project.document.sections.map((section) => ({
+                  ...section,
+                  content: [],
+                })),
+                updatedAt: new Date(),
+              },
+              updatedAt: new Date(),
+            };
+          }),
+        }));
       },
 
       // Research report persistence
@@ -680,9 +1136,13 @@ export const useProjectStore = create<ProjectState>()(
       setBrief: (brief) => {
         const { currentProjectId } = get();
         if (!currentProjectId) return;
+        get().setBriefForProject(currentProjectId, brief);
+      },
+
+      setBriefForProject: (projectId, brief) => {
         set((state) => ({
           projects: state.projects.map((p) =>
-            p.id === currentProjectId
+            p.id === projectId
               ? { ...p, brief, updatedAt: new Date() }
               : p,
           ),
@@ -710,9 +1170,13 @@ export const useProjectStore = create<ProjectState>()(
       setBacklog: (backlog) => {
         const { currentProjectId } = get();
         if (!currentProjectId) return;
+        get().setBacklogForProject(currentProjectId, backlog);
+      },
+
+      setBacklogForProject: (projectId, backlog) => {
         set((state) => ({
           projects: state.projects.map((p) =>
-            p.id === currentProjectId
+            p.id === projectId
               ? { ...p, backlog, updatedAt: new Date() }
               : p,
           ),
@@ -802,11 +1266,14 @@ export const useProjectStore = create<ProjectState>()(
       setSolutionState: (state) => {
         const { currentProjectId } = get();
         if (!currentProjectId) return;
+        get().setSolutionStateForProject(currentProjectId, state);
+      },
 
+      setSolutionStateForProject: (projectId, solutionState) => {
         set(s => ({
           projects: s.projects.map(p => 
-            p.id === currentProjectId 
-              ? { ...p, solutionState: state, updatedAt: new Date() }
+            p.id === projectId
+              ? { ...p, solutionState, updatedAt: new Date() }
               : p
           ),
         }));
@@ -820,10 +1287,13 @@ export const useProjectStore = create<ProjectState>()(
       setProductSpec: (spec) => {
         const { currentProjectId } = get();
         if (!currentProjectId) return;
+        get().setProductSpecForProject(currentProjectId, spec);
+      },
 
+      setProductSpecForProject: (projectId, spec) => {
         set(s => ({
           projects: s.projects.map(p => 
-            p.id === currentProjectId 
+            p.id === projectId
               ? { ...p, productSpec: spec, updatedAt: new Date() }
               : p
           ),
@@ -837,7 +1307,43 @@ export const useProjectStore = create<ProjectState>()(
 
       toggleSidebar: () => set((state) => ({ isSidebarCollapsed: !state.isSidebarCollapsed })),
       toggleDocumentPanel: () => set((state) => ({ isDocumentPanelCollapsed: !state.isDocumentPanelCollapsed })),
-      setLoading: (loading) => set({ isLoading: loading }),
+      openDocumentSection: (title) => set({ openDocumentSectionTitle: title }),
+      setLoading: (loading, projectId) => {
+        const targetProjectId = projectId ?? get().currentProjectId;
+        if (!targetProjectId) return;
+        set((state) => {
+          const loadingProjectIds = loading
+            ? Array.from(
+                new Set([...state.loadingProjectIds, targetProjectId]),
+              )
+            : state.loadingProjectIds.filter(
+                (pendingProjectId) =>
+                  pendingProjectId !== targetProjectId,
+              );
+          return {
+            loadingProjectIds,
+            isLoading:
+              state.currentProjectId !== null &&
+              loadingProjectIds.includes(state.currentProjectId),
+          };
+        });
+      },
+      getChatErrorForProject: (projectId) => {
+        const targetProjectId = projectId ?? get().currentProjectId;
+        if (!targetProjectId) return null;
+        return get().chatErrorsByProject[targetProjectId] ?? null;
+      },
+      clearChatError: (projectId) =>
+        set((state) => {
+          const targetProjectId = projectId ?? state.currentProjectId;
+          if (!targetProjectId) return {};
+          return {
+            chatErrorsByProject: withoutProjectKey(
+              state.chatErrorsByProject,
+              targetProjectId,
+            ),
+          };
+        }),
     }),
     {
       name: "iceberg-storage",
@@ -848,6 +1354,7 @@ export const useProjectStore = create<ProjectState>()(
         isSidebarCollapsed: state.isSidebarCollapsed,
         isDocumentPanelCollapsed: state.isDocumentPanelCollapsed,
         userAgentCatalog: state.userAgentCatalog,
+        welcomeAttemptedProjectIds: state.welcomeAttemptedProjectIds,
       }),
     }
   )

@@ -27,7 +27,7 @@ export function Sidebar({
   return (
     <motion.aside
       className={cn(
-        "h-full flex flex-col bg-sidebar border-r border-line",
+        "h-full flex flex-col bg-transparent",
         "transition-all duration-300 ease-out",
         isCollapsed ? "w-16" : "w-64"
       )}
@@ -61,6 +61,7 @@ export function Sidebar({
           {!isCollapsed && onToggleCollapse && (
             <button
               onClick={onToggleCollapse}
+              aria-label="Collapse navigation"
               className="p-1.5 rounded-lg hover:bg-bg-secondary text-fg-muted hover:text-fg transition-colors"
             >
               <Icons.panelClose className="w-4 h-4" />

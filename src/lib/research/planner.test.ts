@@ -7,17 +7,42 @@ describe("planner", () => {
   beforeEach(() => {
     process.env.GEMINI_API_KEY = "test-gemini";
     process.env.GEMINI_MODEL = "gemini-2.0-flash";
+    process.env.OPENAI_API_KEY = "test-openai";
     fetchMock = vi.fn();
     globalThis.fetch = fetchMock as unknown as typeof fetch;
   });
 
   function mockGeminiResponse(text: string) {
-    fetchMock.mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          candidates: [{ content: { parts: [{ text }] } }],
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: { parts: [{ text }] },
+                finishReason: "STOP",
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      ),
+    );
+  }
+
+  function mockOpenAiResponse(text: string) {
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(
+        Response.json({
+          status: "completed",
+          output_text: text,
+          output: [
+            {
+              type: "message",
+              content: [{ type: "output_text", text }],
+            },
+          ],
         }),
-        { status: 200 },
       ),
     );
   }
@@ -26,8 +51,18 @@ describe("planner", () => {
     mockGeminiResponse(
       JSON.stringify({
         selected: [
-          { agentDefId: "reddit-complaints", query: "Ledger problems firmware", focus: "firmware bug complaints" },
-          { agentDefId: "generic-web", query: "Ledger review 2024 issues", focus: "third-party reviews" },
+          {
+            agentDefId: "reddit-complaints",
+            query: "Ledger problems firmware",
+            focus: "firmware bug complaints",
+            tiktokQueries: null,
+          },
+          {
+            agentDefId: "generic-web",
+            query: "Ledger review 2024 issues",
+            focus: "third-party reviews",
+            tiktokQueries: null,
+          },
         ],
       }),
     );
@@ -36,34 +71,230 @@ describe("planner", () => {
       projectId: "p1",
       topic: "Ledger hardware wallet problems",
       mode: "quick",
+      modelId: "gemini-3.5-flash",
     });
 
     expect(run.status).toBe("draft");
+    expect(run.modelId).toBe("gemini-3.5-flash");
     expect(run.agents).toHaveLength(2);
     expect(run.agents[0].agentDefId).toBe("reddit-complaints");
     expect(run.agents[0].sourceId).toBe("apify-reddit");
     expect(run.estimatedCostUsd).toBeGreaterThan(0);
+    expect(fetchMock.mock.calls[0][0]).toContain("gemini-3.5-flash");
+    const request = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(request.contents[0].parts[0].text).not.toContain(
+      'id: "tiktok-signal-intelligence"',
+    );
   });
 
-  it("maps unknown agentDefId to generic-web", async () => {
-    mockGeminiResponse(
+  it("persists an explicitly selected Luna model on the draft", async () => {
+    mockOpenAiResponse(
       JSON.stringify({
-        selected: [{ agentDefId: "nonexistent-agent", query: "x", focus: "y" }],
+        selected: [
+          {
+            agentDefId: "generic-web",
+            query: "creator workflow complaints",
+            focus: "repeated workflow pain",
+            tiktokQueries: null,
+          },
+        ],
       }),
     );
 
-    const run = await generatePlan({ projectId: "p1", topic: "whatever", mode: "quick" });
+    const run = await generatePlan({
+      projectId: "p1",
+      topic: "creator workflows",
+      mode: "deep",
+      modelId: "gpt-5.6-luna",
+    });
 
-    expect(run.agents).toHaveLength(1);
-    expect(run.agents[0].agentDefId).toBe("generic-web");
+    expect(run.modelId).toBe("gpt-5.6-luna");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("https://api.openai.com/v1/responses");
+    expect(JSON.parse(init.body as string)).toMatchObject({
+      model: "gpt-5.6-luna",
+    });
   });
 
-  it("falls back to default agents when Gemini returns invalid JSON", async () => {
+  it("defaults a direct legacy planner call without modelId to Luna", async () => {
+    mockOpenAiResponse(
+      JSON.stringify({
+        selected: [
+          {
+            agentDefId: "generic-web",
+            query: "creator workflow complaints",
+            focus: "repeated workflow pain",
+            tiktokQueries: null,
+          },
+        ],
+      }),
+    );
+
+    const params = {
+      projectId: "p1",
+      topic: "creator workflows",
+      mode: "deep",
+    } as Parameters<typeof generatePlan>[0];
+    const run = await generatePlan(params);
+
+    expect(run.modelId).toBe("gpt-5.6-luna");
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      "https://api.openai.com/v1/responses",
+    );
+  });
+
+  it("rejects an explicit invalid planner model before fetch", async () => {
+    await expect(
+      generatePlan({
+        projectId: "p1",
+        topic: "creator workflows",
+        mode: "deep",
+        modelId: null as never,
+      }),
+    ).rejects.toThrow("Unsupported app model");
+
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("creates a stable five-lane query plan for TikTok in deep mode", async () => {
+    mockGeminiResponse(
+      JSON.stringify({
+        selected: [
+          {
+            agentDefId: "tiktok-signal-intelligence",
+            query: "applications budget tiktok",
+            focus: "Détecter les signaux d'intérêt pour les apps de budget",
+            tiktokQueries: [
+              { lane: "pain", text: "problème budget application", language: "fr" },
+              { lane: "desire", text: "je voudrais une app budget", language: "fr" },
+              {
+                lane: "workaround",
+                text: "comment gérer son budget sans app",
+                language: "fr",
+              },
+              {
+                lane: "purchase-intent",
+                text: "meilleure app budget payante",
+                language: "fr",
+              },
+              {
+                lane: "contradiction",
+                text: "app budget inutile arnaque",
+                language: "fr",
+              },
+            ],
+          },
+        ],
+      }),
+    );
+
+    const run = await generatePlan({
+      projectId: "p1",
+      topic: "applications de budget",
+      mode: "deep",
+      modelId: "gemini-3.6-flash",
+    });
+
+    expect(run.agents[0].sourceId).toBe("apify-tiktok");
+    expect(run.agents[0].tiktokQueryPlan?.queries).toHaveLength(5);
+    expect(run.agents[0].tiktokQueryPlan?.queries[0]).toMatchObject({
+      id: "tiktok-pain",
+      lane: "pain",
+      provenance: "llm",
+      recent: { sort: "LATEST", window: "PAST_MONTH" },
+    });
+    expect(run.estimatedCostUsd).toBe(5);
+  });
+
+  it("rejects a TikTok plan with duplicate intent lanes", async () => {
+    const duplicate = [
+      { lane: "pain", text: "a", language: "fr" },
+      { lane: "pain", text: "b", language: "fr" },
+      { lane: "workaround", text: "c", language: "fr" },
+      { lane: "purchase-intent", text: "d", language: "fr" },
+      { lane: "contradiction", text: "e", language: "fr" },
+    ];
+    mockGeminiResponse(
+      JSON.stringify({
+        selected: [
+          {
+            agentDefId: "tiktok-signal-intelligence",
+            query: "x",
+            focus: "y",
+            tiktokQueries: duplicate,
+          },
+        ],
+      }),
+    );
+
+    await expect(
+      generatePlan({
+        projectId: "p1",
+        topic: "whatever",
+        mode: "deep",
+        modelId: "gemini-3.6-flash",
+      }),
+    ).rejects.toThrow("invalid structured output");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects unknown agent ids instead of silently changing the source", async () => {
+    mockGeminiResponse(
+      JSON.stringify({
+        selected: [
+          {
+            agentDefId: "nonexistent-agent",
+            query: "x",
+            focus: "y",
+            tiktokQueries: null,
+          },
+        ],
+      }),
+    );
+
+    await expect(
+      generatePlan({
+        projectId: "p1",
+        topic: "whatever",
+        mode: "quick",
+        modelId: "gemini-3.6-flash",
+      }),
+    ).rejects.toThrow("invalid structured output");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("surfaces invalid provider output instead of silently changing the plan", async () => {
     mockGeminiResponse("not json at all");
 
-    const run = await generatePlan({ projectId: "p1", topic: "whatever", mode: "quick" });
+    await expect(
+      generatePlan({
+        projectId: "p1",
+        topic: "whatever",
+        mode: "quick",
+        modelId: "gemini-3.6-flash",
+      }),
+    ).rejects.toThrow("invalid structured output");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 
-    expect(run.agents.length).toBeGreaterThan(0);
-    expect(run.agents.map((a) => a.agentDefId)).toContain("generic-web");
+  it("does not fall back to another provider when Luna fails", async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response("provider unavailable", { status: 503 }),
+    );
+
+    await expect(
+      generatePlan({
+        projectId: "p1",
+        topic: "creator workflows",
+        mode: "deep",
+        modelId: "gpt-5.6-luna",
+      }),
+    ).rejects.toMatchObject({ code: "provider" });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      "https://api.openai.com/v1/responses",
+    );
   });
 });

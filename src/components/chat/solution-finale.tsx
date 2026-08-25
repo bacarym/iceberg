@@ -42,15 +42,15 @@ export function SolutionFinale({
     <motion.div
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
-      className="bg-surface border border-line rounded-2xl p-5 shadow-sm"
+      className="workspace-artifact p-4"
     >
       <div className="flex items-center gap-2 mb-1">
         <Icons.sparkles className="w-5 h-5 text-primary" />
-        <span className="font-semibold text-fg">
+        <span className="workspace-artifact-title">
           {showBoth ? "Your product spec is ready" : "One more step"}
         </span>
       </div>
-      <p className="text-sm text-fg-muted mb-4">
+      <p className="workspace-card-copy mb-4 text-fg-muted">
         {showBoth
           ? "Choose your next step to turn the spec into a concrete deliverable."
           : hasBrief
@@ -64,18 +64,18 @@ export function SolutionFinale({
             onClick={onGenerateBrief}
             disabled={isGenerating !== null}
             className={cn(
-              "group text-left bg-bg-secondary hover:bg-primary-muted disabled:opacity-60 disabled:cursor-not-allowed border border-line rounded-xl p-4 transition-all",
+              "workspace-inset-row group p-3 text-left hover:bg-primary-muted disabled:cursor-not-allowed disabled:opacity-60 transition-all",
               "flex flex-col gap-2",
             )}
           >
             <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center">
+              <div className="flex h-7 w-7 items-center justify-center rounded-[8px] bg-primary/10">
                 <Icons.document className="w-4 h-4 text-primary" />
               </div>
-              <span className="font-medium text-fg">Export Build Brief</span>
+              <span className="workspace-list-card-title">Export Build Brief</span>
               {isGenerating === "brief" && <Icons.loading className="w-4 h-4 animate-spin text-primary ml-auto" />}
             </div>
-            <p className="text-sm text-fg-muted">
+            <p className="workspace-card-copy text-fg-muted">
               A lean PRD you can hand to a dev or PM to start building.
             </p>
             <span className="text-xs text-fg-muted mt-1">~30 seconds</span>
@@ -87,20 +87,20 @@ export function SolutionFinale({
             onClick={onGenerateBacklog}
             disabled={isGenerating !== null}
             className={cn(
-              "group text-left bg-bg-secondary hover:bg-primary-muted disabled:opacity-60 disabled:cursor-not-allowed border border-line rounded-xl p-4 transition-all",
+              "workspace-inset-row group p-3 text-left hover:bg-primary-muted disabled:cursor-not-allowed disabled:opacity-60 transition-all",
               "flex flex-col gap-2",
             )}
           >
             <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center">
+              <div className="flex h-7 w-7 items-center justify-center rounded-[8px] bg-primary/10">
                 <Icons.zap className="w-4 h-4 text-primary" />
               </div>
-              <span className="font-medium text-fg">Enter Scoping Mode</span>
+              <span className="workspace-list-card-title">Enter Scoping Mode</span>
               {isGenerating === "backlog" && (
                 <Icons.loading className="w-4 h-4 animate-spin text-primary ml-auto" />
               )}
             </div>
-            <p className="text-sm text-fg-muted">
+            <p className="workspace-card-copy text-fg-muted">
               Decompose MVP features into user stories with Given/When/Then acceptance.
             </p>
             <span className="text-xs text-fg-muted mt-1">~45 seconds</span>

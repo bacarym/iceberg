@@ -1,20 +1,86 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useParams, useRouter } from "next/navigation";
 import { Sidebar } from "@/components/sidebar/sidebar";
 import { ChatPanel } from "@/components/chat/chat-panel";
 import { DocumentPanel } from "@/components/document/document-panel";
 import { useProjectStore } from "@/store/project-store";
 import { Icons } from "@/components/ui/icons";
+import {
+  resolveAppModelIdStrict,
+  type AppModelId,
+} from "@/lib/llm/models";
+import type { ResearchProblem, ResearchReport } from "@/types";
+
+const SOLUTION_WELCOME_ERROR =
+  "We couldn't start the Solution phase. Try again.";
+
+function subscribeToProjectHydration(onStoreChange: () => void) {
+  return (
+    useProjectStore.persist?.onFinishHydration(onStoreChange) ?? (() => {})
+  );
+}
+
+function getProjectHydrationSnapshot() {
+  return useProjectStore.persist?.hasHydrated() ?? true;
+}
+
+interface SolutionWelcomePayload {
+  researchReport: ResearchReport;
+  selectedProblem: ResearchProblem | null;
+  modelId: AppModelId;
+}
+
+interface SolutionWelcomeContext {
+  key: string;
+  projectId: string;
+  payload: SolutionWelcomePayload;
+  autoAttempted: boolean;
+}
+
+interface SolutionWelcomeRequest {
+  token: number;
+  projectId: string;
+  contextKey: string;
+  payload: SolutionWelcomePayload;
+  controller: AbortController;
+}
 
 export default function AppPage() {
   const params = useParams();
   const router = useRouter();
   const projectId = params.projectId as string;
   const initialized = useRef(false);
-  const solutionMessageSent = useRef(false);
-  const [mounted, setMounted] = useState(false);
+  const solutionWelcomeContextRef = useRef<SolutionWelcomeContext | null>(null);
+  const solutionWelcomeRequestRef = useRef<SolutionWelcomeRequest | null>(null);
+  const solutionWelcomeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  const solutionWelcomeTokenRef = useRef(0);
+  const [solutionWelcomeError, setSolutionWelcomeError] = useState<
+    string | null
+  >(null);
+  const [solutionWelcomePending, setSolutionWelcomePending] = useState(false);
+  const mounted = useSyncExternalStore(
+    () => () => undefined,
+    () => true,
+    () => false,
+  );
+  const hasHydrated = useSyncExternalStore(
+    subscribeToProjectHydration,
+    getProjectHydrationSnapshot,
+    () => false,
+  );
+  const [mobilePanel, setMobilePanel] = useState<"navigation" | "document" | null>(
+    null,
+  );
 
   const {
     projects,
@@ -26,26 +92,106 @@ export default function AppPage() {
     setPhase,
     processUserMessage,
     isLoading,
-    isSidebarCollapsed,
     isDocumentPanelCollapsed,
-    toggleSidebar,
     toggleDocumentPanel,
     welcomeSent,
     getResearchReport,
     getSelectedProblem,
-    addMessage,
+    addMessageToProject,
   } = useProjectStore();
-
-  // Handle hydration mismatch - wait for client mount
-  useEffect(() => {
-    setMounted(true);
-  }, []);
 
   const project = getCurrentProject();
 
+  const clearSolutionWelcomeTimer = useCallback(() => {
+    if (solutionWelcomeTimerRef.current === null) return;
+    clearTimeout(solutionWelcomeTimerRef.current);
+    solutionWelcomeTimerRef.current = null;
+  }, []);
+
+  const invalidateSolutionWelcomeRequest = useCallback(() => {
+    const request = solutionWelcomeRequestRef.current;
+    if (!request) return;
+    solutionWelcomeRequestRef.current = null;
+    request.controller.abort();
+    setSolutionWelcomePending(false);
+  }, []);
+
+  const attemptSolutionWelcome = useCallback(
+    async (isRetry: boolean) => {
+      const context = solutionWelcomeContextRef.current;
+      if (
+        !context ||
+        solutionWelcomeRequestRef.current ||
+        (!isRetry && context.autoAttempted)
+      ) {
+        return;
+      }
+
+      context.autoAttempted = true;
+      const controller = new AbortController();
+      const request: SolutionWelcomeRequest = {
+        token: solutionWelcomeTokenRef.current + 1,
+        projectId: context.projectId,
+        contextKey: context.key,
+        payload: context.payload,
+        controller,
+      };
+      solutionWelcomeTokenRef.current = request.token;
+      solutionWelcomeRequestRef.current = request;
+      setSolutionWelcomeError(null);
+      setSolutionWelcomePending(true);
+      try {
+        const response = await fetch("/api/solution/welcome", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(request.payload),
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error("Solution welcome request failed");
+
+        const data = (await response.json()) as { message?: unknown };
+        if (typeof data.message !== "string" || data.message.trim().length === 0) {
+          throw new Error("Solution welcome response was invalid");
+        }
+        if (
+          solutionWelcomeRequestRef.current?.token !== request.token ||
+          solutionWelcomeContextRef.current?.key !== request.contextKey
+        ) {
+          return;
+        }
+
+        setSolutionWelcomeError(null);
+        addMessageToProject(request.projectId, "assistant", data.message);
+      } catch {
+        if (
+          solutionWelcomeRequestRef.current?.token === request.token &&
+          solutionWelcomeContextRef.current?.key === request.contextKey &&
+          !controller.signal.aborted
+        ) {
+          setSolutionWelcomeError(SOLUTION_WELCOME_ERROR);
+        }
+      } finally {
+        if (solutionWelcomeRequestRef.current?.token === request.token) {
+          solutionWelcomeRequestRef.current = null;
+          setSolutionWelcomePending(false);
+        }
+      }
+    },
+    [addMessageToProject],
+  );
+
+  useEffect(
+    () => () => {
+      clearSolutionWelcomeTimer();
+      invalidateSolutionWelcomeRequest();
+      solutionWelcomeContextRef.current = null;
+    },
+    [clearSolutionWelcomeTimer, invalidateSolutionWelcomeRequest],
+  );
+
   // Initialize or load project
   useEffect(() => {
-    if (!mounted || initialized.current) return;
+    if (!mounted || !hasHydrated || initialized.current) return;
     initialized.current = true;
 
     // Check if project exists in storage
@@ -62,137 +208,118 @@ export default function AppPage() {
         router.replace(`/app/${newId}`);
       }
     }
-  }, [mounted, projectId, projects, loadProject, createProject, router]);
+  }, [mounted, hasHydrated, projectId, projects, loadProject, createProject, router]);
 
   // Send welcome message only once after project is loaded
   useEffect(() => {
-    if (mounted && project && !welcomeSent && currentProjectId === projectId) {
-      const timer = setTimeout(() => {
-        sendWelcomeMessage();
-      }, 300);
-      return () => clearTimeout(timer);
+    if (
+      !mounted ||
+      !hasHydrated ||
+      !project ||
+      welcomeSent ||
+      currentProjectId !== projectId ||
+      project.currentPhase !== "ideation" ||
+      project.messages.length > 0
+    ) {
+      return;
     }
-  }, [mounted, project, welcomeSent, sendWelcomeMessage, currentProjectId, projectId]);
+    const timer = setTimeout(() => {
+      sendWelcomeMessage();
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [mounted, hasHydrated, project, welcomeSent, sendWelcomeMessage, currentProjectId, projectId]);
 
   // Send solution phase welcome message when entering solution phase
   useEffect(() => {
-    if (!mounted || !project || project.currentPhase !== "solution") {
-      solutionMessageSent.current = false;
+    const activeProject = projects.find(
+      (candidate) => candidate.id === currentProjectId,
+    );
+    if (!mounted || !activeProject || activeProject.currentPhase !== "solution") {
+      clearSolutionWelcomeTimer();
+      invalidateSolutionWelcomeRequest();
+      solutionWelcomeContextRef.current = null;
+      setSolutionWelcomeError(null);
       return;
     }
     
     // Check if there are already messages in solution phase
-    const solutionMessages = project.messages.filter(m => m.phase === "solution");
-    if (solutionMessages.length > 0 || solutionMessageSent.current) return;
+    const solutionMessages = activeProject.messages.filter(
+      (message) => message.phase === "solution",
+    );
+    if (solutionMessages.length > 0) {
+      clearSolutionWelcomeTimer();
+      invalidateSolutionWelcomeRequest();
+      solutionWelcomeContextRef.current = null;
+      setSolutionWelcomeError(null);
+      return;
+    }
+
+    const activeRequest = solutionWelcomeRequestRef.current;
+    if (activeRequest?.projectId === activeProject.id) {
+      return;
+    }
     
     // Check if research was done
     const researchReport = getResearchReport();
     if (!researchReport) {
+      clearSolutionWelcomeTimer();
+      invalidateSolutionWelcomeRequest();
+      solutionWelcomeContextRef.current = null;
       // No research done - redirect back to research phase
       setPhase("research");
       return;
     }
-    
-    solutionMessageSent.current = true;
-    
-    // Get selected problem
-    const selectedProblem = getSelectedProblem();
-    
-    // Generate first message using Gemini API for truly contextual hypotheses
-    const generateFirstMessage = async () => {
-      try {
-        const response = await fetch("/api/solution/welcome", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            researchReport,
-            selectedProblem,
-          }),
-        });
-        
-        if (response.ok) {
-          const data = await response.json();
-          addMessage("assistant", data.message);
-        } else {
-          // Fallback if API fails
-          addMessage("assistant", generateFallbackMessage(researchReport, selectedProblem));
-        }
-      } catch (error) {
-        // Fallback if API fails
-        addMessage("assistant", generateFallbackMessage(researchReport, selectedProblem));
-      }
+
+    let modelId: AppModelId;
+    try {
+      modelId = resolveAppModelIdStrict(activeProject.modelId);
+    } catch {
+      clearSolutionWelcomeTimer();
+      invalidateSolutionWelcomeRequest();
+      solutionWelcomeContextRef.current = null;
+      setSolutionWelcomeError(SOLUTION_WELCOME_ERROR);
+      return;
+    }
+
+    const payload: SolutionWelcomePayload = {
+      researchReport,
+      selectedProblem: getSelectedProblem(),
+      modelId,
     };
-    
-    // Fallback message generator
-    const generateFallbackMessage = (report: any, problem: any) => {
-      if (!problem) {
-        const topProblems = report.topProblems.slice(0, 3);
-        const problemsList = topProblems.map((p: any, i: number) => 
-          `${i + 1}. **${p.problem}** (intensity: ${p.intensity}/10)\n   _${p.evidence}_`
-        ).join("\n\n");
-        
-        return `I've analyzed your research. Before we design a solution, which problem do you want to solve?
+    const contextKey = JSON.stringify({
+      projectId: activeProject.id,
+      ...payload,
+    });
+    if (solutionWelcomeContextRef.current?.key === contextKey) return;
 
-**Top problems identified:**
-
-${problemsList}
-
-**Which one resonates most?** Pick one and I'll share my hypotheses for how to approach it.`;
-      }
-      
-      // Search for brand in ALL context (title, problem, evidence, quote)
-      const fullContext = `${report.title || ""} ${problem.problem} ${problem.evidence} ${problem.quote || ""}`;
-      const brandMatch = fullContext.match(/ledger|trezor|tesla|amazon|uber|shopify|stripe|apple|google|microsoft|meta|facebook/i);
-      const brandName = brandMatch ? brandMatch[0] : null;
-      
-      const otherProblems = report.topProblems
-        .filter((p: any) => p.problem !== problem.problem)
-        .slice(0, 2);
-      
-      return `I've studied your research on **"${report.title || "your topic"}"**. Let me show you what I understand:
-
----
-
-**The Problem You've Chosen:** "${problem.problem}"
-- Intensity: ${problem.intensity}/10
-- Evidence: ${problem.evidence}
-${problem.quote ? `- User quote: *"${problem.quote}"*` : ""}
-
-${otherProblems.length > 0 ? `**Other problems from your research:**
-${otherProblems.map((p: any) => `• ${p.problem} (${p.intensity}/10)`).join("\n")}` : ""}
-
----
-
-Now let's design your solution. I'll guide you through **5 levels**, making hypotheses based on your research that you can confirm or correct.
-
-**LEVEL 1: Strategy**
-
-${brandName ? `Based on the user frustration with **${brandName}** in your research, here's my hypothesis:
-
-**My recommendation: B2C approach** - Build an independent tool that helps frustrated ${brandName} users directly. They're actively searching for help (as shown by the quote "${problem.quote?.slice(0, 100)}..."), so there's clear demand.
-
-The alternative would be **B2B** - pitching this TO ${brandName} as a solution they integrate. But based on the frustration level (${problem.intensity}/10), users might not trust ${brandName}-branded solutions right now.
-
-**Does B2C resonate with you, or do you see it differently?**` : `Based on your research showing "${problem.problem}" with intensity ${problem.intensity}/10, I need to understand who we're building for.
-
-Looking at the evidence: "${problem.evidence.slice(0, 150)}..."
-
-**My hypothesis:** This seems like a problem affecting end users directly. I'd lean toward a **B2C solution** where users pay for relief from this pain point.
-
-But you might see it as a **B2B opportunity** - selling to companies who want to solve this for their customers.
-
-**Which direction makes more sense given what you learned in the research?**`}`;
+    clearSolutionWelcomeTimer();
+    invalidateSolutionWelcomeRequest();
+    solutionWelcomeContextRef.current = {
+      key: contextKey,
+      projectId: activeProject.id,
+      payload,
+      autoAttempted: false,
     };
-    
-    const timer = setTimeout(() => {
-      generateFirstMessage();
+    setSolutionWelcomeError(null);
+
+    solutionWelcomeTimerRef.current = setTimeout(() => {
+      solutionWelcomeTimerRef.current = null;
+      void attemptSolutionWelcome(false);
     }, 300);
-    
-    return () => clearTimeout(timer);
-  }, [mounted, project?.currentPhase, project?.messages, getResearchReport, getSelectedProblem, addMessage, setPhase]);
+  }, [
+    mounted,
+    projects,
+    currentProjectId,
+    getResearchReport,
+    getSelectedProblem,
+    setPhase,
+    attemptSolutionWelcome,
+    clearSolutionWelcomeTimer,
+    invalidateSolutionWelcomeRequest,
+  ]);
 
   // Show loading until mounted and project loaded
-  if (!mounted || !project) {
+  if (!mounted || !hasHydrated || !project) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-bg">
         <Icons.loading className="w-8 h-8 animate-spin text-primary" />
@@ -201,33 +328,99 @@ But you might see it as a **B2B opportunity** - selling to companies who want to
   }
 
   return (
-    <div className="h-screen flex overflow-hidden">
-      <Sidebar
-        currentPhase={project.currentPhase}
-        phases={project.phases}
-        onPhaseChange={setPhase}
-        projectName={project.name}
-        isCollapsed={isSidebarCollapsed}
-        onToggleCollapse={toggleSidebar}
-      />
+    <div className="workspace-shell">
+      <div className="flex h-12 shrink-0 items-center justify-between px-3 lg:hidden">
+        <button
+          onClick={() => setMobilePanel("navigation")}
+          className="flex min-h-10 items-center gap-2 rounded-lg px-3 text-sm font-medium text-fg hover:bg-bg-secondary"
+          aria-label="Open navigation"
+        >
+          <Icons.menu className="h-5 w-5" />
+          <span>Iceberg</span>
+        </button>
+        <button
+          onClick={() => setMobilePanel("document")}
+          className="flex min-h-10 items-center gap-2 rounded-lg px-3 text-sm font-medium text-fg-secondary hover:bg-bg-secondary"
+          aria-label="Open research document"
+        >
+          <Icons.document className="h-4 w-4" />
+          <span className="hidden sm:inline">Document</span>
+        </button>
+      </div>
 
-      <div className="flex-1 flex overflow-hidden">
-        <div className="flex-1 min-w-0">
+      <div
+        className={
+          isDocumentPanelCollapsed
+            ? "workspace-split workspace-split-document-collapsed"
+            : "workspace-split"
+        }
+      >
+        <div className="workspace-panel min-h-0 min-w-0 overflow-hidden">
           <ChatPanel
             messages={project.messages}
             onSendMessage={processUserMessage}
             isLoading={isLoading}
             currentPhase={project.currentPhase}
+            phases={project.phases}
+            onPhaseChange={setPhase}
+            solutionWelcomeError={solutionWelcomeError}
+            solutionWelcomePending={solutionWelcomePending}
+            onRetrySolutionWelcome={() => {
+              void attemptSolutionWelcome(true);
+            }}
+            onDismissSolutionWelcome={() => setSolutionWelcomeError(null)}
           />
         </div>
 
-        <DocumentPanel
-          document={project.document}
-          currentPhase={project.currentPhase}
-          isCollapsed={isDocumentPanelCollapsed}
-          onToggleCollapse={toggleDocumentPanel}
-        />
+        <div className="workspace-panel workspace-panel-plain hidden min-h-0 min-w-0 overflow-hidden lg:block">
+          <DocumentPanel
+            document={project.document}
+            currentPhase={project.currentPhase}
+            isCollapsed={isDocumentPanelCollapsed}
+            onToggleCollapse={toggleDocumentPanel}
+          />
+        </div>
       </div>
+
+      {mobilePanel && (
+        <div
+          className="fixed inset-0 z-50 flex bg-fg/20 backdrop-blur-sm lg:hidden"
+          onClick={() => setMobilePanel(null)}
+        >
+          <div
+            className="paper-panel h-full w-full max-w-[380px]"
+            onClick={(event) => event.stopPropagation()}
+          >
+            {mobilePanel === "navigation" ? (
+              <Sidebar
+                currentPhase={project.currentPhase}
+                phases={project.phases}
+                onPhaseChange={(phase) => {
+                  setPhase(phase);
+                  setMobilePanel(null);
+                }}
+                projectName={project.name}
+                isCollapsed={false}
+                onToggleCollapse={() => setMobilePanel(null)}
+              />
+            ) : (
+              <DocumentPanel
+                document={project.document}
+                currentPhase={project.currentPhase}
+                isCollapsed={false}
+                onToggleCollapse={() => setMobilePanel(null)}
+              />
+            )}
+          </div>
+          <button
+            onClick={() => setMobilePanel(null)}
+            className="m-3 flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-surface text-fg shadow-lg"
+            aria-label="Close panel"
+          >
+            <Icons.close className="h-5 w-5" />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { motion } from "framer-motion";
+import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { Icons } from "@/components/ui/icons";
 import { useProjectStore } from "@/store/project-store";
@@ -10,6 +11,7 @@ interface PhaseNavigationProps {
   currentPhase: Phase;
   phases: Record<Phase, PhaseStatus>;
   onPhaseChange: (phase: Phase) => void;
+  variant?: "sidebar" | "compact";
 }
 
 const phaseConfig: { id: Phase; name: string; description: string }[] = [
@@ -34,9 +36,21 @@ export function PhaseNavigation({
   currentPhase,
   phases,
   onPhaseChange,
+  variant = "sidebar",
 }: PhaseNavigationProps) {
   const { getResearchReport } = useProjectStore();
   const hasResearchReport = !!getResearchReport();
+
+  if (variant === "compact") {
+    return (
+      <CompactPhaseNavigation
+        currentPhase={currentPhase}
+        phases={phases}
+        onPhaseChange={onPhaseChange}
+        hasResearchReport={hasResearchReport}
+      />
+    );
+  }
 
   return (
     <nav className="space-y-1">
@@ -44,8 +58,7 @@ export function PhaseNavigation({
         const status = phases[phase.id];
         const isActive = currentPhase === phase.id;
         const isCompleted = status === "completed";
-        // Solution phase is locked if no research has been done
-        const isLocked = status === "locked" || (phase.id === "solution" && !hasResearchReport);
+        const isLocked = isPhaseLocked(phase.id, status, hasResearchReport);
         const Icon = Icons[phase.id];
 
         return (
@@ -113,4 +126,123 @@ export function PhaseNavigation({
       })}
     </nav>
   );
+}
+
+function CompactPhaseNavigation({
+  currentPhase,
+  phases,
+  onPhaseChange,
+  hasResearchReport,
+}: {
+  currentPhase: Phase;
+  phases: Record<Phase, PhaseStatus>;
+  onPhaseChange: (phase: Phase) => void;
+  hasResearchReport: boolean;
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const activePhase = phaseConfig.find((phase) => phase.id === currentPhase)!;
+  const ActiveIcon = Icons[activePhase.id];
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const closeOnOutsidePointer = (event: MouseEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) {
+        setIsOpen(false);
+      }
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setIsOpen(false);
+    };
+
+    document.addEventListener("mousedown", closeOnOutsidePointer);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("mousedown", closeOnOutsidePointer);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [isOpen]);
+
+  return (
+    <div ref={rootRef} className="workspace-phase-control">
+      <button
+        type="button"
+        aria-label={`Current phase: ${activePhase.name}`}
+        aria-haspopup="menu"
+        aria-expanded={isOpen}
+        onClick={() => setIsOpen((current) => !current)}
+        className="workspace-phase-trigger"
+      >
+        <ActiveIcon aria-hidden="true" className="h-3.5 w-3.5" />
+        <span>{activePhase.name}</span>
+        <Icons.chevronDown
+          aria-hidden="true"
+          className={cn(
+            "h-3 w-3 transition-transform",
+            isOpen && "rotate-180",
+          )}
+        />
+      </button>
+
+      {isOpen && (
+        <div
+          role="menu"
+          aria-label="Project phases"
+          className="workspace-phase-menu"
+        >
+          {phaseConfig.map((phase) => {
+            const status = phases[phase.id];
+            const isActive = phase.id === currentPhase;
+            const isCompleted = status === "completed";
+            const isLocked = isPhaseLocked(
+              phase.id,
+              status,
+              hasResearchReport,
+            );
+            const Icon = Icons[phase.id];
+
+            return (
+              <button
+                key={phase.id}
+                type="button"
+                role="menuitem"
+                aria-label={phase.name}
+                aria-current={isActive ? "page" : undefined}
+                disabled={isLocked}
+                onClick={() => {
+                  if (isLocked) return;
+                  onPhaseChange(phase.id);
+                  setIsOpen(false);
+                }}
+                className={cn(
+                  "workspace-phase-option",
+                  isActive && "workspace-phase-option-active",
+                  isLocked && "workspace-phase-option-locked",
+                )}
+              >
+                {isCompleted ? (
+                  <Icons.check aria-hidden="true" className="h-3.5 w-3.5" />
+                ) : (
+                  <Icon aria-hidden="true" className="h-3.5 w-3.5" />
+                )}
+                <span className="flex-1">{phase.name}</span>
+                {isCompleted && (
+                  <span className="workspace-phase-status">Done</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function isPhaseLocked(
+  phase: Phase,
+  status: PhaseStatus,
+  hasResearchReport: boolean,
+) {
+  return status === "locked" || (phase === "solution" && !hasResearchReport);
 }

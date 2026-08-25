@@ -1,17 +1,41 @@
 import { NextResponse } from "next/server";
-import { callGemini } from "@/lib/gemini-client";
+import { ModelClientError, callModelText } from "@/lib/llm/client";
+import {
+  DEFAULT_APP_MODEL_ID,
+  isAppModelId,
+  type AppModelId,
+} from "@/lib/llm/models";
+import type { ResearchProblem, ResearchReport } from "@/types";
+
+interface WelcomeRequestBody {
+  researchReport?: ResearchReport;
+  selectedProblem?: ResearchProblem | null;
+  modelId?: unknown;
+}
+
+function readRequestedModel(
+  value: unknown,
+): { ok: true; modelId: AppModelId } | { ok: false } {
+  if (value === undefined) {
+    return { ok: true, modelId: DEFAULT_APP_MODEL_ID };
+  }
+  return isAppModelId(value)
+    ? { ok: true, modelId: value }
+    : { ok: false };
+}
 
 export async function POST(request: Request) {
   try {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
+    const body = (await request.json()) as WelcomeRequestBody;
+    const requestedModel = readRequestedModel(body.modelId);
+    if (!requestedModel.ok) {
       return NextResponse.json(
-        { error: "API key not configured" },
-        { status: 500 }
+        { error: "Unsupported model" },
+        { status: 400 },
       );
     }
 
-    const { researchReport, selectedProblem } = await request.json();
+    const { researchReport, selectedProblem } = body;
 
     const prompt = `You are an expert product design coach starting a solution design session with a founder.
 
@@ -32,7 +56,7 @@ Generate the FIRST message of the solution design phase. This message must:
 - User Quote: "${selectedProblem?.quote || "N/A"}"
 
 **Other Top Problems:**
-${researchReport?.topProblems?.slice(0, 3).map((p: any) => `- ${p.problem} (${p.intensity}/10): ${p.evidence}`).join("\n") || "None"}
+${researchReport?.topProblems?.slice(0, 3).map((problem) => `- ${problem.problem} (${problem.intensity}/10): ${problem.evidence}`).join("\n") || "None"}
 
 **Key Insights from Research:**
 ${researchReport?.insights?.slice(0, 3).join("\n") || "None available"}
@@ -86,27 +110,22 @@ The alternative would be [other option], but [why you lean away from it based on
 
 Now generate the message for this specific research context:`;
 
-    const message = await callGemini({
-      apiKey,
+    const message = await callModelText({
+      modelId: requestedModel.modelId,
       prompt,
       temperature: 0.7,
-      maxOutputTokens: 2000,
-      responseMimeType: "text/plain",
     });
-
-    if (!message) {
-      return NextResponse.json(
-        { error: "Failed to generate message" },
-        { status: 500 }
-      );
-    }
 
     return NextResponse.json({ message });
   } catch (error) {
+    if (error instanceof ModelClientError) {
+      const status = error.code === "configuration" ? 503 : 502;
+      return NextResponse.json({ error: error.message }, { status });
+    }
     console.error("Solution welcome error:", error);
     return NextResponse.json(
       { error: "Internal server error" },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }
