@@ -107,13 +107,16 @@ export async function mutateRun(
 
 export async function listRuns(projectId?: string): Promise<ResearchRun[]> {
   await ensureDir();
-  const files = (await readdir(dir)).filter(
+  const files = (await readdir(/*turbopackIgnore: true*/ dir)).filter(
     (f) => f.endsWith(".json") && !f.endsWith(".tmp.json"),
   );
   const runs: ResearchRun[] = [];
   for (const file of files) {
     try {
-      const content = await readFile(join(dir, file), "utf-8");
+      const content = await readFile(
+        join(/*turbopackIgnore: true*/ dir, file),
+        "utf-8",
+      );
       const run = JSON.parse(content) as ResearchRun;
       if (!projectId || run.projectId === projectId) {
         runs.push(run);

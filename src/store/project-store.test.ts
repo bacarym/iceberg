@@ -9,6 +9,7 @@ import type {
   Backlog,
   Brief,
   ProductSpec,
+  Project,
   SolutionState,
 } from "@/types";
 
@@ -169,7 +170,9 @@ describe("project-store — import project", () => {
       updatedAt: "2026-08-25T10:00:00.000Z",
     };
 
-    const id = useProjectStore.getState().importProject(incoming);
+    const id = useProjectStore.getState().importProject(
+      incoming as unknown as Project,
+    );
     const project = useProjectStore.getState().projects[0];
 
     expect(id).toBe("msokd6nnagm");

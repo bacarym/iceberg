@@ -42,7 +42,7 @@ export function parseDocumentText(
   if (!text) return [];
 
   const fromJson = parseJsonDocument(text);
-  const blocks = fromJson
+  const blocks: DocumentDisplayBlock[] = fromJson
     ? fromJson
     : looksLikeMarkupDocument(text)
       ? chatBlocksToDocument(parseChatContent(softenDocumentMarkdown(text)))
