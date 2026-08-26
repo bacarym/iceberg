@@ -240,6 +240,36 @@ function appendDocumentContent(
   };
 }
 
+function applyDocumentUpdates(
+  project: Project,
+  updates: unknown,
+): { project: Project; openedTitle: string | null } {
+  if (!Array.isArray(updates)) {
+    return { project, openedTitle: null };
+  }
+
+  let openedTitle: string | null = null;
+  const nextProject = updates.reduce((updatedProject: Project, update) => {
+    if (!update || typeof update !== "object") return updatedProject;
+    const candidate = update as {
+      title?: unknown;
+      content?: unknown;
+    };
+    const title = typeof candidate.title === "string" ? candidate.title.trim() : "";
+    if (!title || !Array.isArray(candidate.content) || candidate.content.length === 0) {
+      return updatedProject;
+    }
+    if (!openedTitle) openedTitle = title;
+    return appendDocumentContent(
+      updatedProject,
+      title,
+      candidate.content as DocumentContent[],
+    );
+  }, project);
+
+  return { project: nextProject, openedTitle };
+}
+
 function moveProjectToPhase(project: Project, phase: Phase): Project {
   const phases = { ...project.phases };
   if (phase === "research") {
@@ -818,8 +848,9 @@ export const useProjectStore = create<ProjectState>()(
               data.message,
               requestPhase,
             );
-            set((state) => ({
-              projects: state.projects.map((candidate) => {
+            set((state) => {
+              let openedTitle: string | null = null;
+              const projects = state.projects.map((candidate) => {
                 if (candidate.id !== requestProjectId) return candidate;
                 let nextProject: Project = {
                   ...candidate,
@@ -849,9 +880,24 @@ export const useProjectStore = create<ProjectState>()(
                     ],
                   );
                 }
+                const saved = applyDocumentUpdates(
+                  nextProject,
+                  data.documentUpdates,
+                );
+                nextProject = saved.project;
+                openedTitle = saved.openedTitle;
                 return nextProject;
-              }),
-            }));
+              });
+              return {
+                projects,
+                ...(openedTitle
+                  ? {
+                      openDocumentSectionTitle: openedTitle,
+                      isDocumentPanelCollapsed: false,
+                    }
+                  : {}),
+              };
+            });
           } else {
             const conversationMessages = await messagesToApiPayload(
               requestProject.messages,
@@ -878,8 +924,9 @@ export const useProjectStore = create<ProjectState>()(
 
             if (!res.ok) throw new Error("LLM message failed");
             const data = await res.json();
-            set((state) => ({
-              projects: state.projects.map((candidate) => {
+            set((state) => {
+              let openedTitle: string | null = null;
+              const projects = state.projects.map((candidate) => {
                 if (candidate.id !== requestProjectId) return candidate;
                 const previousAssistant = candidate.messages
                   .filter((message) => message.role === "assistant")
@@ -902,29 +949,27 @@ export const useProjectStore = create<ProjectState>()(
                       ],
                       updatedAt: new Date(),
                     };
-                if (Array.isArray(data.documentUpdates)) {
-                  nextProject = data.documentUpdates.reduce(
-                    (
-                      updatedProject: Project,
-                      update: {
-                        title: string;
-                        content: DocumentContent[];
-                      },
-                    ) =>
-                      appendDocumentContent(
-                        updatedProject,
-                        update.title,
-                        update.content,
-                      ),
-                    nextProject,
-                  );
-                }
+                const saved = applyDocumentUpdates(
+                  nextProject,
+                  data.documentUpdates,
+                );
+                nextProject = saved.project;
+                openedTitle = saved.openedTitle;
                 if (data.nextPhase === "research") {
                   nextProject = moveProjectToPhase(nextProject, "research");
                 }
                 return nextProject;
-              }),
-            }));
+              });
+              return {
+                projects,
+                ...(openedTitle
+                  ? {
+                      openDocumentSectionTitle: openedTitle,
+                      isDocumentPanelCollapsed: false,
+                    }
+                  : {}),
+              };
+            });
           }
           set((state) => ({
             chatErrorsByProject: withoutProjectKey(

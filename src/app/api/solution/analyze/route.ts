@@ -13,6 +13,11 @@ import {
   isAppModelId,
   type AppModelId,
 } from "@/lib/llm/models";
+import {
+  lastUserMessageText,
+  resolveChatDocuments,
+  SAVE_DOCUMENT_PROMPT,
+} from "@/lib/chat-document-updates";
 import type { ProductSpec } from "@/types";
 
 // Types for solution design
@@ -752,7 +757,8 @@ Present the full product spec with all decisions made.
 5. **Let them correct you** - Your hypothesis might be wrong, that's OK
 
 ## LANGUAGE
-Match the user's language. Detect the language from the most recent user message and reply in the same language. If the user writes in French, reply in French. If in English, reply in English. If they switch languages mid-conversation, follow the switch. Never force a language.`;
+Match the user's language. Detect the language from the most recent user message and reply in the same language. If the user writes in French, reply in French. If in English, reply in English. If they switch languages mid-conversation, follow the switch. Never force a language.
+${SAVE_DOCUMENT_PROMPT}`;
 
 const FOLLOWUP_PROMPT = `You are an expert product design coach. The 5-level solution methodology is already complete.
 
@@ -776,7 +782,8 @@ When they ask for designer-ready functional descriptions:
 1. Do NOT restart Level 1-5 questions
 2. Do NOT ask them to re-confirm strategy unless they explicitly want to change it
 3. Do NOT invent research findings that are not in the context
-4. Match the user's language`;
+4. Match the user's language
+${SAVE_DOCUMENT_PROMPT}`;
 
 const FOLLOW_UP_MESSAGE_LIMIT = 16;
 
@@ -934,9 +941,14 @@ Generate your response now.`;
           allowIncomplete: true,
         })
       ).trim();
+      const saved = resolveChatDocuments({
+        userMessage: lastUserMessageText(followUpMessages),
+        assistantMessage: responseMessage,
+      });
 
       return NextResponse.json({
-        message: responseMessage,
+        message: saved.message,
+        documentUpdates: saved.documentUpdates,
         analysis: {
           currentLevel: followUpState.currentLevel,
           newDecisions: {},
@@ -1118,13 +1130,18 @@ Generate your response now.`;
         temperature: 0.7,
       })
     ).trim();
+    const saved = resolveChatDocuments({
+      userMessage: lastUserMessageText(conversation),
+      assistantMessage: responseMessage,
+    });
 
     // Build updated state
     const updatedState = buildUpdatedState(currentState, analysis);
     const solutionComplete = updatedState.isComplete;
 
     return NextResponse.json({
-      message: responseMessage,
+      message: saved.message,
+      documentUpdates: saved.documentUpdates,
       analysis: {
         currentLevel: analysis.currentLevel,
         newDecisions: analysis.newDecisions,

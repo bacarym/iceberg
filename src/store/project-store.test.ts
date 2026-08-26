@@ -1174,6 +1174,54 @@ describe("project-store — async project isolation", () => {
     ).toHaveLength(1);
   });
 
+  it("adds a Solution document card from analyze documentUpdates", async () => {
+    const projectId = useProjectStore
+      .getState()
+      .createProject("Friendship app", "gpt-5.6-luna");
+    useProjectStore.getState().setPhase("solution");
+    fetchMock.mockResolvedValueOnce(
+      Response.json({
+        message: "C’est dans Notes : “Écrans et prompts”. Ouvre Notes pour le lire.",
+        documentUpdates: [
+          {
+            title: "Écrans et prompts",
+            content: [
+              {
+                id: "screen-doc",
+                type: "text",
+                value: "# Onboarding\nAsk the breakup date.",
+              },
+            ],
+          },
+        ],
+        analysis: { isAllComplete: true },
+        state: { currentLevel: 5, levels: [], isComplete: true },
+      }),
+    );
+
+    await useProjectStore
+      .getState()
+      .processUserMessage(
+        "ok créé moi document dans la section solution avec l'ensemble des ecrans/prompts",
+      );
+
+    const project = projectById(projectId);
+    expect(project?.messages.at(-1)?.content).toContain("C’est dans Notes");
+    expect(
+      project?.document.sections.find(
+        (section) => section.title === "Écrans et prompts",
+      )?.content[0],
+    ).toEqual({
+      id: "screen-doc",
+      type: "text",
+      value: "# Onboarding\nAsk the breakup date.",
+    });
+    expect(useProjectStore.getState().openDocumentSectionTitle).toBe(
+      "Écrans et prompts",
+    );
+    expect(useProjectStore.getState().isDocumentPanelCollapsed).toBe(false);
+  });
+
   it("scopes a deferred error and retries only its exact failed message", async () => {
     const projectAId = useProjectStore
       .getState()

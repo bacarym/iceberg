@@ -110,7 +110,14 @@ export default function AppPage() {
     getResearchReport,
     getSelectedProblem,
     addMessageToProject,
+    openDocumentSectionTitle,
   } = useProjectStore();
+
+  useEffect(() => {
+    if (openDocumentSectionTitle) {
+      setMobilePanel("document");
+    }
+  }, [openDocumentSectionTitle]);
 
   const project = getCurrentProject();
 

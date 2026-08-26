@@ -10,6 +10,11 @@ import {
   type AppModelId,
 } from "@/lib/llm/models";
 import { parseConversationMessages } from "@/lib/chat-images";
+import {
+  lastUserMessageText,
+  resolveChatDocuments,
+  SAVE_DOCUMENT_PROMPT,
+} from "@/lib/chat-document-updates";
 import { generateId } from "@/lib/utils";
 
 // Version indicator
@@ -608,6 +613,7 @@ export async function POST(req: NextRequest) {
     } else if (phase === "solution") {
       systemPrompt = SOLUTION_PROMPT;
     }
+    systemPrompt += SAVE_DOCUMENT_PROMPT;
 
     // Add context about topic if available
     let systemWithContext = systemPrompt;
@@ -711,8 +717,14 @@ ${researchReport.insights?.slice(0, 5).map((insight, i) => `${i + 1}. ${insight}
       })
     ).trim();
 
-    // Extract document updates from the response
-    const documentUpdates = extractDocumentUpdates(message, phase);
+    const resolved = resolveChatDocuments({
+      userMessage: lastUserMessageText(conversation),
+      assistantMessage: message,
+    });
+    const documentUpdates =
+      resolved.documentUpdates.length > 0
+        ? resolved.documentUpdates
+        : extractDocumentUpdates(resolved.message, phase);
 
     // Determine next step
     const nextStep = determineNextStep(message, phase);
@@ -770,7 +782,7 @@ ${researchReport.insights?.slice(0, 5).map((insight, i) => `${i + 1}. ${insight}
     }
 
     return NextResponse.json({ 
-      message, 
+      message: resolved.message, 
       nextStep, 
       nextPhase,
       documentUpdates,

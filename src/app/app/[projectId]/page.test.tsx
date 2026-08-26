@@ -60,6 +60,7 @@ const storeState = vi.hoisted(() => {
     getResearchReport: vi.fn(() => report),
     getSelectedProblem: vi.fn(() => report.topProblems[0]),
     addMessageToProject: vi.fn(),
+    openDocumentSectionTitle: null as string | null,
   };
 });
 
@@ -128,6 +129,7 @@ describe("<AppPage> Solution welcome model forwarding", () => {
     storeState.projects = [storeState.project];
     storeState.currentProjectId = "project-1";
     storeState.addMessageToProject.mockClear();
+    storeState.openDocumentSectionTitle = null;
     fetchMock = vi
       .fn()
       .mockResolvedValue(Response.json({ message: "Contextual welcome" }));
@@ -166,6 +168,13 @@ describe("<AppPage> Solution welcome model forwarding", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("opens Notes when a document card is created", () => {
+    storeState.openDocumentSectionTitle = "Écrans et prompts";
+    render(<AppPage />);
+
+    expect(screen.getByRole("dialog", { name: "Research notes" })).toBeDefined();
   });
 
   it("forwards the selected project model to the Solution welcome route", async () => {

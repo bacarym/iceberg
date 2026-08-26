@@ -769,4 +769,42 @@ describe("POST /api/solution/analyze", () => {
     expect((await res.json()).message).toBe("Journey 1 is the waitlist.");
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it("saves a requested document to Notes instead of leaving the spec in chat", async () => {
+    fetchMock.mockResolvedValueOnce(
+      makeOpenAiResponse(`# Screens & prompts
+
+## Onboarding
+Ask when the friendship ended.`),
+    );
+
+    const res = await POST(
+      makeRequest({
+        ...REQUEST_BODY,
+        currentState: {
+          currentLevel: 5,
+          levels: [],
+          isComplete: true,
+        },
+        briefMarkdown: "# Brief\nWaitlist first.",
+        messages: [
+          {
+            role: "user",
+            content:
+              "ok créé moi document dans la section solution avec l'ensemble des ecrans/prompts",
+          },
+        ],
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.message).toContain("C’est dans Notes");
+    expect(data.message).not.toContain("Ask when the friendship ended");
+    expect(data.documentUpdates).toHaveLength(1);
+    expect(data.documentUpdates[0].title).toBe("Screens & prompts");
+    expect(data.documentUpdates[0].content[0].value).toContain(
+      "Ask when the friendship ended",
+    );
+  });
 });
