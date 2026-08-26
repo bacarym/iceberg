@@ -164,10 +164,13 @@ export function ChatInput({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      handleSubmit();
-    }
+    if (e.key !== "Enter" || e.shiftKey) return;
+    const coarsePointer =
+      typeof window !== "undefined" &&
+      window.matchMedia("(pointer: coarse)").matches;
+    if (coarsePointer) return;
+    e.preventDefault();
+    handleSubmit();
   };
 
   return (

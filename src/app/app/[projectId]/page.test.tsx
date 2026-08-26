@@ -156,6 +156,18 @@ describe("<AppPage> Solution welcome model forwarding", () => {
     ).toContain("workspace-panel-plain");
   });
 
+  it("opens notes as a full-screen sheet from the mobile bar", () => {
+    render(<AppPage />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Open research document" }));
+
+    expect(screen.getByRole("dialog", { name: "Research notes" })).toBeDefined();
+    expect(screen.getAllByTestId("workspace-document").length).toBeGreaterThan(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("forwards the selected project model to the Solution welcome route", async () => {
     await renderAndFlushWelcome();
 

@@ -69,7 +69,7 @@ describe("TikTok research UI", () => {
     expect(screen.getByText("Detect repeated TikTok attention signals")).toBeTruthy();
     expect(screen.getByText("videos")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Launch" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Refuse" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Not now" })).toBeTruthy();
 
     const cap = screen.getByLabelText(
       /collect up to this many TikTok videos/i,

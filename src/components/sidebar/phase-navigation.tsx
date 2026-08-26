@@ -66,6 +66,16 @@ export function PhaseNavigation({
             key={phase.id}
             onClick={() => !isLocked && onPhaseChange(phase.id)}
             disabled={isLocked}
+            aria-label={
+              isLocked && phase.id === "solution"
+                ? "Solution (finish Validate first)"
+                : phase.name
+            }
+            title={
+              isLocked && phase.id === "solution"
+                ? "Finish Validate first"
+                : undefined
+            }
             className={cn(
               "relative flex items-center gap-3 px-3 py-2.5 rounded-xl w-full",
               "transition-all duration-200 ease-out",
@@ -207,7 +217,16 @@ function CompactPhaseNavigation({
                 key={phase.id}
                 type="button"
                 role="menuitem"
-                aria-label={phase.name}
+                aria-label={
+                  isLocked && phase.id === "solution"
+                    ? "Solution (finish Validate first)"
+                    : phase.name
+                }
+                title={
+                  isLocked && phase.id === "solution"
+                    ? "Finish Validate first"
+                    : undefined
+                }
                 aria-current={isActive ? "page" : undefined}
                 disabled={isLocked}
                 onClick={() => {
@@ -229,6 +248,9 @@ function CompactPhaseNavigation({
                 <span className="flex-1">{phase.name}</span>
                 {isCompleted && (
                   <span className="workspace-phase-status">Done</span>
+                )}
+                {isLocked && phase.id === "solution" && (
+                  <span className="workspace-phase-status">Validate first</span>
                 )}
               </button>
             );

@@ -28,7 +28,7 @@ interface DocumentPanelProps {
 }
 
 const phaseConfig: Record<Phase, { icon: typeof Icons.ideation; label: string; emptyHint: string }> = {
-  ideation: { icon: Icons.ideation, label: "Discover", emptyHint: "Your problem definition will appear here as you chat. Keep talking!" },
+  ideation: { icon: Icons.ideation, label: "Discover", emptyHint: "Notes fill in as you chat. Close this sheet to continue." },
   research: { icon: Icons.research, label: "Validate", emptyHint: "Research findings will populate here when your research completes." },
   solution: { icon: Icons.solution, label: "Solution", emptyHint: "Your product spec is building here. Each level adds detail." },
 };
@@ -310,7 +310,10 @@ export function DocumentPanel({
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto">
           {!hasContent ? (
-            <EmptyDocument currentPhase={currentPhase} />
+            <EmptyDocument
+              currentPhase={currentPhase}
+              onClose={onToggleCollapse}
+            />
           ) : (
             <DocumentLibrary
               groups={sectionsByPhase}
@@ -439,7 +442,13 @@ function DocumentLibrary({
   );
 }
 
-function EmptyDocument({ currentPhase }: { currentPhase: Phase }) {
+function EmptyDocument({
+  currentPhase,
+  onClose,
+}: {
+  currentPhase: Phase;
+  onClose?: () => void;
+}) {
   const config = phaseConfig[currentPhase];
   const PhaseIcon = config.icon;
   return (
@@ -448,7 +457,12 @@ function EmptyDocument({ currentPhase }: { currentPhase: Phase }) {
         <PhaseIcon className="h-7 w-7 text-fg-muted" />
       </div>
       <h3 className="mb-1 font-semibold text-fg">{config.label}</h3>
-      <p className="max-w-[240px] text-sm text-fg-muted">{config.emptyHint}</p>
+      <p className="mb-4 max-w-[240px] text-sm text-fg-muted">{config.emptyHint}</p>
+      {onClose ? (
+        <button type="button" className="workspace-btn-secondary" onClick={onClose}>
+          Back to chat
+        </button>
+      ) : null}
     </div>
   );
 }

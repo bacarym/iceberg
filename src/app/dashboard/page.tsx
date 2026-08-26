@@ -31,6 +31,7 @@ export default function DashboardPage() {
   const [showNewProjectModal, setShowNewProjectModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
+  const [importNotice, setImportNotice] = useState<string | null>(null);
   const [newProjectName, setNewProjectName] = useState("");
   const [newProjectModel, setNewProjectModel] =
     useState<AppModelId>(DEFAULT_APP_MODEL_ID);
@@ -118,10 +119,18 @@ export default function DashboardPage() {
     try {
       const parsed = JSON.parse(await file.text()) as unknown;
       const incoming = extractProjectsFromTransfer(parsed);
-      const lastId = incoming.map((project) => importProject(project)).at(-1);
+      const imported = incoming.map((project) => importProject(project));
+      const lastId = imported.at(-1);
+      const lastName =
+        incoming.find((project) => project.id === lastId)?.name ?? "Project";
       setImportError(null);
-      if (lastId) router.push(`/app/${lastId}`);
+      setImportNotice(
+        imported.length > 1
+          ? `Imported ${imported.length} projects. Open one when you are ready.`
+          : `Imported ${lastName}. Open it when you are ready.`,
+      );
     } catch (error) {
+      setImportNotice(null);
       setImportError(
         error instanceof Error
           ? error.message
@@ -134,7 +143,7 @@ export default function DashboardPage() {
     const configs = {
       ideation: { label: "Discover", icon: Icons.ideation },
       research: { label: "Validate", icon: Icons.research },
-      solution: { label: "Document", icon: Icons.solution },
+      solution: { label: "Solution", icon: Icons.solution },
     };
     return configs[phase];
   };
@@ -149,21 +158,6 @@ export default function DashboardPage() {
     if (hours < 24) return `${hours}h ago`;
     if (days === 1) return "Yesterday";
     return `${days} days ago`;
-  };
-
-  const getProgress = (project: typeof projects[0]) => {
-    const phaseProgress = {
-      ideation: 33,
-      research: 66,
-      solution: 100,
-    };
-    const baseProgress = project.phases[project.currentPhase] === "completed" 
-      ? phaseProgress[project.currentPhase]
-      : Math.max(0, phaseProgress[project.currentPhase] - 20);
-    
-    // Add progress based on messages
-    const messageBonus = Math.min(15, project.messages.length * 2);
-    return Math.min(100, baseProgress + messageBonus);
   };
 
   if (!mounted) {
@@ -209,8 +203,13 @@ export default function DashboardPage() {
                 {importError}
               </p>
             )}
+            {importNotice && (
+              <p className="mt-2 text-sm text-[var(--workspace-ink)]" role="status">
+                {importNotice}
+              </p>
+            )}
           </div>
-          <div className="flex flex-wrap items-center justify-end gap-2">
+          <div className="dashboard-header-actions">
             <input
               ref={importInputRef}
               type="file"
@@ -249,39 +248,15 @@ export default function DashboardPage() {
                 <Icons.search className="h-5 w-5" />
               </div>
               <h2 className="dashboard-title mb-2">No explorations yet</h2>
-              <p className="dashboard-subtitle mx-auto mb-8 max-w-md">
-                Start by exploring a problem you&apos;re curious about. We&apos;ll help you validate if it&apos;s worth solving.
+              <p className="dashboard-subtitle mx-auto max-w-md">
+                Use New Project above to start, or Import a notebook you already have.
               </p>
-              <button
-                type="button"
-                onClick={openNewProjectModal}
-                className="workspace-btn-primary"
-              >
-                <Icons.plus className="h-4 w-4" />
-                Start exploring
-              </button>
             </motion.div>
           ) : (
             <div className="dashboard-grid">
-              <motion.button
-                type="button"
-                onClick={openNewProjectModal}
-                className="dashboard-create-card"
-                whileHover={{ scale: 1.01 }}
-                whileTap={{ scale: 0.99 }}
-              >
-                <div className="dashboard-create-icon mb-3">
-                  <Icons.plus className="h-4 w-4" />
-                </div>
-                <span className="dashboard-project-name text-[var(--workspace-muted)]">
-                  New Exploration
-                </span>
-              </motion.button>
-
               {projects.map((project, index) => {
                 const phaseConfig = getPhaseConfig(project.currentPhase);
                 const PhaseIcon = phaseConfig.icon;
-                const progress = getProgress(project);
 
                 return (
                   <motion.div
@@ -289,49 +264,33 @@ export default function DashboardPage() {
                     initial={{ opacity: 0, y: 12 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ delay: index * 0.05 }}
-                    className="group relative"
+                    className="dashboard-project-row"
                   >
                     <Link
                       href={`/app/${project.id}`}
                       className="dashboard-project-card"
                     >
-                      <div className="mb-4 flex items-start justify-between">
-                        <div className="dashboard-project-icon">
-                          <PhaseIcon className="h-4 w-4" />
-                        </div>
-                        <span className="dashboard-project-meta">{phaseConfig.label}</span>
+                      <div className="dashboard-project-icon">
+                        <PhaseIcon className="h-4 w-4" />
                       </div>
-
-                      <h3 className="dashboard-project-name mb-1 line-clamp-1">
-                        {project.name}
-                      </h3>
-                      <p className="dashboard-project-meta mb-4">
-                        Updated {formatDate(project.updatedAt)}
-                      </p>
-
-                      <div className="mt-auto">
-                        <div className="mb-2 flex items-center justify-between">
-                          <span className="dashboard-project-meta">
-                            {project.messages.length} messages
-                          </span>
-                          <span className="dashboard-project-meta">{progress}%</span>
-                        </div>
-                        <div className="dashboard-progress">
-                          <div
-                            className="dashboard-progress-fill"
-                            style={{ width: `${progress}%` }}
-                          />
-                        </div>
+                      <div className="min-w-0 flex-1">
+                        <h3 className="dashboard-project-name line-clamp-1">
+                          {project.name}
+                        </h3>
+                        <p className="dashboard-project-meta">
+                          {phaseConfig.label}
+                          {" · "}
+                          Updated {formatDate(project.updatedAt)}
+                          {" · "}
+                          {project.messages.length} messages
+                        </p>
                       </div>
                     </Link>
 
-                    <div className="absolute top-3 right-3 z-10 flex gap-1 opacity-0 group-hover:opacity-100">
+                    <div className="dashboard-card-actions">
                       <button
                         type="button"
-                        onClick={(event) => {
-                          event.preventDefault();
-                          downloadProjectTransfer(project);
-                        }}
+                        onClick={() => downloadProjectTransfer(project)}
                         aria-label={`Export ${project.name}`}
                         className="workspace-icon-button"
                       >
@@ -339,14 +298,11 @@ export default function DashboardPage() {
                       </button>
                       <button
                         type="button"
-                        onClick={(event) => {
-                          event.preventDefault();
-                          setShowDeleteModal(project.id);
-                        }}
+                        onClick={() => setShowDeleteModal(project.id)}
                         aria-label={`Delete ${project.name}`}
                         className="workspace-icon-button"
                       >
-                        <Icons.close className="h-3.5 w-3.5" />
+                        <Icons.trash className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   </motion.div>

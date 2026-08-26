@@ -63,7 +63,8 @@ describe("<ResearchPlanEditor> themed board", () => {
     expect(screen.getAllByText("posts").length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: "Launch" }));
     expect(onStart).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole("button", { name: "Refuse" }));
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard plan" }));
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
 });

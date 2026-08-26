@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { Icons } from "@/components/ui/icons";
 import { SourceIcon, sourceResultNoun } from "@/components/ui/source-icon";
 import { cn } from "@/lib/utils";
@@ -145,6 +146,7 @@ export function ResearchThemeBoard({
     maxItems: number,
   ) => void;
 }) {
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const HeaderIcon =
     phase === "completed"
       ? Icons.check
@@ -258,17 +260,42 @@ export function ResearchThemeBoard({
 
       {phase === "plan" ? (
         <div className="research-board-actions">
-          <button type="button" className="workspace-btn-secondary" onClick={onRefuse}>
-            Refuse
-          </button>
-          <button
-            type="button"
-            className="workspace-btn"
-            onClick={onLaunch}
-            disabled={launchDisabled}
-          >
-            Launch
-          </button>
+          {confirmDiscard ? (
+            <>
+              <button
+                type="button"
+                className="workspace-btn-secondary"
+                onClick={() => setConfirmDiscard(false)}
+              >
+                Keep plan
+              </button>
+              <button
+                type="button"
+                className="workspace-btn-danger"
+                onClick={onRefuse}
+              >
+                Discard plan
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="workspace-btn-secondary"
+                onClick={() => setConfirmDiscard(true)}
+              >
+                Not now
+              </button>
+              <button
+                type="button"
+                className="workspace-btn"
+                onClick={onLaunch}
+                disabled={launchDisabled}
+              >
+                Launch
+              </button>
+            </>
+          )}
         </div>
       ) : null}
       {phase === "completed" && onReset ? (

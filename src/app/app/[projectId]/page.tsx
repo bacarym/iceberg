@@ -82,6 +82,18 @@ export default function AppPage() {
     null,
   );
 
+  useEffect(() => {
+    if (!mobilePanel) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setMobilePanel(null);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [mobilePanel]);
+
   const {
     projects,
     currentProjectId,
@@ -329,22 +341,25 @@ export default function AppPage() {
 
   return (
     <div className="workspace-shell">
-      <div className="flex h-12 shrink-0 items-center justify-between px-3 lg:hidden">
+      <div className="workspace-mobile-bar">
         <button
+          type="button"
           onClick={() => setMobilePanel("navigation")}
-          className="flex min-h-10 items-center gap-2 rounded-lg px-3 text-sm font-medium text-fg hover:bg-bg-secondary"
+          className="workspace-mobile-bar-button"
           aria-label="Open navigation"
         >
           <Icons.menu className="h-5 w-5" />
-          <span>Iceberg</span>
+          <span>Menu</span>
         </button>
+        <p className="workspace-mobile-bar-title">{project.name}</p>
         <button
+          type="button"
           onClick={() => setMobilePanel("document")}
-          className="flex min-h-10 items-center gap-2 rounded-lg px-3 text-sm font-medium text-fg-secondary hover:bg-bg-secondary"
+          className="workspace-mobile-bar-button"
           aria-label="Open research document"
         >
           <Icons.document className="h-4 w-4" />
-          <span className="hidden sm:inline">Document</span>
+          <span>Notes</span>
         </button>
       </div>
 
@@ -369,6 +384,7 @@ export default function AppPage() {
               void attemptSolutionWelcome(true);
             }}
             onDismissSolutionWelcome={() => setSolutionWelcomeError(null)}
+            onOpenDocument={() => setMobilePanel("document")}
           />
         </div>
 
@@ -384,13 +400,26 @@ export default function AppPage() {
 
       {mobilePanel && (
         <div
-          className="fixed inset-0 z-50 flex bg-fg/20 backdrop-blur-sm lg:hidden"
-          onClick={() => setMobilePanel(null)}
+          className="workspace-sheet"
+          role="dialog"
+          aria-modal="true"
+          aria-label={mobilePanel === "navigation" ? "Navigation" : "Research notes"}
         >
-          <div
-            className="paper-panel h-full w-full max-w-[380px]"
-            onClick={(event) => event.stopPropagation()}
-          >
+          <div className="workspace-sheet-bar">
+            <p className="workspace-sheet-title">
+              {mobilePanel === "navigation" ? "Navigation" : "Notes"}
+            </p>
+            <button
+              type="button"
+              onClick={() => setMobilePanel(null)}
+              className="workspace-mobile-bar-button"
+              aria-label="Close panel"
+            >
+              <Icons.close className="h-5 w-5" />
+              <span>Close</span>
+            </button>
+          </div>
+          <div className="workspace-sheet-body">
             {mobilePanel === "navigation" ? (
               <Sidebar
                 currentPhase={project.currentPhase}
@@ -402,6 +431,7 @@ export default function AppPage() {
                 projectName={project.name}
                 isCollapsed={false}
                 onToggleCollapse={() => setMobilePanel(null)}
+                className="!w-full max-w-none"
               />
             ) : (
               <DocumentPanel
@@ -412,13 +442,6 @@ export default function AppPage() {
               />
             )}
           </div>
-          <button
-            onClick={() => setMobilePanel(null)}
-            className="m-3 flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-surface text-fg shadow-lg"
-            aria-label="Close panel"
-          >
-            <Icons.close className="h-5 w-5" />
-          </button>
         </div>
       )}
     </div>

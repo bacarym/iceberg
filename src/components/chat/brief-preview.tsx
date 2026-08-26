@@ -212,7 +212,7 @@ export function BriefPreview({
         </button>
       </div>
 
-      <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-line bg-bg-secondary/70 px-4 py-2">
+      <div className="workspace-brief-toolbar sticky top-0 z-10 flex items-center gap-2 border-b border-line bg-bg-secondary/70 px-4 py-2">
         <button
           onClick={handleCopy}
           className={cn(

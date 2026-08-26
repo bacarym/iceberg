@@ -59,8 +59,11 @@ describe("<PhaseNavigation> compact", () => {
     );
 
     expect(
-      (screen.getByRole("menuitem", { name: "Solution" }) as HTMLButtonElement)
-        .disabled,
+      (
+        screen.getByRole("menuitem", {
+          name: "Solution (finish Validate first)",
+        }) as HTMLButtonElement
+      ).disabled,
     ).toBe(true);
   });
 });

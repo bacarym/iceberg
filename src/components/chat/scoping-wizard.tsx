@@ -153,7 +153,7 @@ export function ScopingWizard({
       animate={{ opacity: 1, y: 0 }}
       className="workspace-artifact"
     >
-      <div className="workspace-artifact-header flex items-center justify-between">
+      <div className="workspace-artifact-header flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <Icons.zap className="w-5 h-5 text-primary" />
           <div>

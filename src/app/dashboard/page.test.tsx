@@ -174,7 +174,7 @@ describe("<DashboardPage> project model selection", () => {
     unmount();
   });
 
-  it("imports a project file and opens it", async () => {
+  it("imports a project file and keeps it on the dashboard", async () => {
     const user = userEvent.setup();
     const { unmount } = render(<DashboardPage />);
     const file = new File(
@@ -208,7 +208,8 @@ describe("<DashboardPage> project model selection", () => {
       expect(storeState.importProject).toHaveBeenCalledWith(
         expect.objectContaining({ id: "msokd6nnagm" }),
       );
-      expect(navigation.push).toHaveBeenCalledWith("/app/msokd6nnagm");
+      expect(navigation.push).not.toHaveBeenCalled();
+      expect(screen.getByRole("status").textContent).toContain("Imported");
     });
 
     unmount();

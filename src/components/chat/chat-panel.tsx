@@ -45,6 +45,7 @@ interface ChatPanelProps {
   solutionWelcomePending?: boolean;
   onRetrySolutionWelcome?: () => void;
   onDismissSolutionWelcome?: () => void;
+  onOpenDocument?: () => void;
 }
 
 const phaseConfig: Record<Phase, { title: string; subtitle: string }> = {
@@ -73,6 +74,7 @@ export function ChatPanel({
   solutionWelcomePending = false,
   onRetrySolutionWelcome,
   onDismissSolutionWelcome,
+  onOpenDocument,
 }: ChatPanelProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const config = phaseConfig[currentPhase];
@@ -521,6 +523,7 @@ export function ChatPanel({
       toggleDocumentPanel();
     }
     openDocumentSection("Research Report");
+    onOpenDocument?.();
   };
 
   return (
@@ -855,7 +858,11 @@ export function ChatPanel({
         initialAttachments={retryDraft?.attachments}
         autoFocus={!!retryDraft}
         hideTopBorder={!!displayedChatError}
-        placeholder="Reply..."
+        placeholder={
+          planPhase === "editor"
+            ? "Change the plan…"
+            : "Reply..."
+        }
       />
     </div>
   );

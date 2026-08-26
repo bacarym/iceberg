@@ -14,6 +14,7 @@ interface SidebarProps {
   projectName: string;
   isCollapsed?: boolean;
   onToggleCollapse?: () => void;
+  className?: string;
 }
 
 export function Sidebar({
@@ -23,13 +24,15 @@ export function Sidebar({
   projectName,
   isCollapsed = false,
   onToggleCollapse,
+  className,
 }: SidebarProps) {
   return (
     <motion.aside
       className={cn(
         "h-full flex flex-col bg-transparent",
         "transition-all duration-300 ease-out",
-        isCollapsed ? "w-16" : "w-64"
+        isCollapsed ? "w-16" : "w-64",
+        className,
       )}
       initial={{ x: -20, opacity: 0 }}
       animate={{ x: 0, opacity: 1 }}
