@@ -101,7 +101,7 @@ YOUR TASK: Produce a lean build brief as STRICT JSON matching this schema (no ma
     {
       "name": "short label (e.g. 'Crypto Newbie Nina')",
       "description": "1-2 sentences",
-      "quote": "optional direct quote from research",
+      "quote": "direct quote from research, or null when unavailable",
       "painPoints": ["specific pain 1", "specific pain 2"],
       "goals": ["what they want to achieve"]
     }
@@ -110,7 +110,7 @@ YOUR TASK: Produce a lean build brief as STRICT JSON matching this schema (no ma
     "problem": "one-sentence problem statement",
     "intensity": 1-10,
     "mentions": <number from research>,
-    "quote": "representative user quote (optional)",
+    "quote": "representative user quote, or null when unavailable",
     "sources": <number of research sources>
   },
   "solutionOverview": "2-3 paragraphs narrative synthesis of the 5-level spec — how the solution works end to end",
@@ -136,6 +136,7 @@ YOUR TASK: Produce a lean build brief as STRICT JSON matching this schema (no ma
 }
 
 CONSTRAINTS:
+- Include every property shown above. Use null for nullable quotes; never omit them.
 - 1 to 3 personas, grounded in research quotes when available.
 - 4-8 MVP features total with at least 3 P0, 1-2 P1, 0-2 P2.
 - 1-3 user flows covering the core happy paths.
@@ -218,17 +219,39 @@ export function parseBriefJSON(raw: string, projectId: string): Brief | null {
   if (!isString(pe.problem) || typeof pe.intensity !== "number") return null;
   if (typeof pe.mentions !== "number" || typeof pe.sources !== "number") return null;
   if (!isString(parsed.solutionOverview)) return null;
-  if (!Array.isArray(parsed.mvpFeatures) || !parsed.mvpFeatures.every(isMvpFeature)) return null;
+  if (
+    !Array.isArray(parsed.mvpFeatures) ||
+    parsed.mvpFeatures.length < 4 ||
+    parsed.mvpFeatures.length > 8 ||
+    !parsed.mvpFeatures.every(isMvpFeature)
+  ) {
+    return null;
+  }
   if (!Array.isArray(parsed.userFlows) || !parsed.userFlows.every(isUserFlow)) return null;
   if (!isTechStack(parsed.techStack)) return null;
+
+  const personas = (parsed.personas as Persona[]).map((persona) => ({
+    name: persona.name,
+    description: persona.description,
+    painPoints: persona.painPoints,
+    goals: persona.goals,
+    ...(typeof persona.quote === "string" ? { quote: persona.quote } : {}),
+  }));
+  const problemEvidence: Brief["problemEvidence"] = {
+    problem: pe.problem,
+    intensity: pe.intensity,
+    mentions: pe.mentions,
+    sources: pe.sources,
+    ...(typeof pe.quote === "string" ? { quote: pe.quote } : {}),
+  };
 
   const brief: Brief = {
     id: makeBriefId(),
     projectId,
     generatedAt: new Date().toISOString(),
     executiveSummary: parsed.executiveSummary,
-    personas: parsed.personas as Persona[],
-    problemEvidence: pe,
+    personas,
+    problemEvidence,
     solutionOverview: parsed.solutionOverview,
     mvpFeatures: parsed.mvpFeatures as MvpFeature[],
     userFlows: parsed.userFlows as UserFlow[],

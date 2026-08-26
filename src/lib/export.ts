@@ -40,6 +40,70 @@ export function generateMarkdown(doc: Document): string {
 }
 
 /**
+ * Generate a plain-text export of the document (no markdown markers).
+ */
+export function generatePlainText(doc: Document): string {
+  const lines: string[] = [
+    doc.projectName,
+    "Problem Discovery Document",
+    `Generated on ${formatDate(doc.updatedAt)}`,
+    "",
+  ];
+
+  const phases: Phase[] = ["ideation", "research", "solution"];
+  const phaseNames: Record<Phase, string> = {
+    ideation: "Discovery Phase",
+    research: "Validation Phase",
+    solution: "Documentation Phase",
+  };
+
+  phases.forEach((phase) => {
+    const sections = doc.sections.filter(
+      (section) => section.phase === phase && section.content.length > 0,
+    );
+    if (sections.length === 0) return;
+
+    lines.push(phaseNames[phase]);
+    lines.push("");
+    sections.forEach((section) => {
+      lines.push(section.title);
+      lines.push("");
+      lines.push(formatSectionPlainText(section.content).trimEnd());
+      lines.push("");
+    });
+  });
+
+  lines.push("Document exported from Iceberg - Problem Discovery Platform");
+  return lines.join("\n").replace(/\n{3,}/g, "\n\n");
+}
+
+function formatSectionPlainText(content: DocumentContent[]): string {
+  return content
+    .map((item) => {
+      const label = item.label ? `${item.label}: ` : "";
+      switch (item.type) {
+        case "text":
+        case "quote":
+        case "metric":
+          return `${label}${item.value as string}`;
+        case "list":
+          if (!Array.isArray(item.value)) return label;
+          return `${label}${item.value.map((value) => `- ${value}`).join("\n")}`;
+        case "table": {
+          const table = item.value as TableData;
+          if (!table.headers || !table.rows) return label;
+          const header = table.headers.join(" | ");
+          const rows = table.rows.map((row) => row.join(" | ")).join("\n");
+          return `${label}${header}\n${rows}`;
+        }
+        default:
+          return `${label}${String(item.value)}`;
+      }
+    })
+    .join("\n\n");
+}
+
+/**
  * Format section content to markdown
  */
 function formatSectionContent(content: DocumentContent[]): string {
@@ -152,6 +216,25 @@ export function exportAsMarkdown(doc: Document) {
   downloadFile(markdown, filename, "text/markdown");
 }
 
+export function exportAsText(doc: Document) {
+  const text = generatePlainText(doc);
+  const filename = `${doc.projectName.replace(/\s+/g, "-").toLowerCase()}-research.txt`;
+  downloadFile(text, filename, "text/plain");
+}
+
+export function generateWordHTML(doc: Document): string {
+  return generatePDFHTML(doc).replace(
+    "<html>",
+    '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word">',
+  );
+}
+
+export function exportAsWord(doc: Document) {
+  const html = generateWordHTML(doc);
+  const filename = `${doc.projectName.replace(/\s+/g, "-").toLowerCase()}-research.doc`;
+  downloadFile(html, filename, "application/msword");
+}
+
 /**
  * Generate HTML for PDF export (styled)
  */
@@ -193,7 +276,7 @@ export function generatePDFHTML(doc: Document): string {
   <meta charset="UTF-8">
   <title>${doc.projectName} - Research Document</title>
   <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600;700&display=swap');
     
     * {
       margin: 0;
@@ -202,25 +285,26 @@ export function generatePDFHTML(doc: Document): string {
     }
     
     body {
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      font-family: 'Rubik', -apple-system, BlinkMacSystemFont, sans-serif;
       font-size: 14px;
       line-height: 1.6;
-      color: #1a1a1a;
+      color: #26251e;
+      background: #fdfcf9;
       padding: 40px;
       max-width: 800px;
       margin: 0 auto;
     }
     
     .header {
-      border-bottom: 2px solid #e5e5e5;
+      border-bottom: 1px solid #dbd6ca;
       padding-bottom: 24px;
       margin-bottom: 32px;
     }
     
     .header h1 {
       font-size: 28px;
-      font-weight: 700;
-      color: #111;
+      font-weight: 600;
+      color: #26251e;
       margin-bottom: 8px;
     }
     
@@ -251,7 +335,7 @@ export function generatePDFHTML(doc: Document): string {
     .section {
       margin-bottom: 20px;
       padding-left: 16px;
-      border-left: 3px solid #10b981;
+      border-left: 3px solid #26251e;
     }
     
     .section h3 {
@@ -280,7 +364,7 @@ export function generatePDFHTML(doc: Document): string {
     
     .section ul li:before {
       content: "•";
-      color: #10b981;
+      color: #26251e;
       position: absolute;
       left: 0;
     }

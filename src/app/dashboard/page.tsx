@@ -1,31 +1,103 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import {
+  type ChangeEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Icons } from "@/components/ui/icons";
-import { cn } from "@/lib/utils";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useProjectStore } from "@/store/project-store";
+import { ProjectModelSelector } from "@/components/chat/research-model-selector";
+import {
+  DEFAULT_APP_MODEL_ID,
+  type AppModelId,
+} from "@/lib/llm/models";
 import type { Phase } from "@/types";
+import {
+  downloadProjectTransfer,
+  extractProjectsFromTransfer,
+} from "@/lib/project-transfer";
 
 export default function DashboardPage() {
   const router = useRouter();
-  const { projects, createProject, deleteProject } = useProjectStore();
+  const { projects, createProject, deleteProject, importProject } =
+    useProjectStore();
   const [showNewProjectModal, setShowNewProjectModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState<string | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
   const [newProjectName, setNewProjectName] = useState("");
-  const [mounted, setMounted] = useState(false);
+  const [newProjectModel, setNewProjectModel] =
+    useState<AppModelId>(DEFAULT_APP_MODEL_ID);
+  const newProjectDialogRef = useRef<HTMLDivElement>(null);
+  const newProjectOpenerRef = useRef<HTMLButtonElement>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
+  const mounted = useSyncExternalStore(
+    () => () => undefined,
+    () => true,
+    () => false,
+  );
 
-  // Prevent hydration mismatch
-  useEffect(() => {
-    setMounted(true);
+  const openNewProjectModal = (
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) => {
+    newProjectOpenerRef.current = event.currentTarget;
+    setNewProjectName("");
+    setNewProjectModel(DEFAULT_APP_MODEL_ID);
+    setShowNewProjectModal(true);
+  };
+
+  const closeNewProjectModal = useCallback(() => {
+    setShowNewProjectModal(false);
+    setNewProjectName("");
+    setNewProjectModel(DEFAULT_APP_MODEL_ID);
+    newProjectOpenerRef.current?.focus();
   }, []);
+
+  useEffect(() => {
+    if (!showNewProjectModal) return;
+
+    const handleDialogKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeNewProjectModal();
+        return;
+      }
+      if (event.key !== "Tab" || !newProjectDialogRef.current) return;
+
+      const focusableElements = Array.from(
+        newProjectDialogRef.current.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), input:not(:disabled), [href], [tabindex]:not([tabindex="-1"])',
+        ),
+      );
+      const firstElement = focusableElements[0];
+      const lastElement = focusableElements.at(-1);
+      if (!firstElement || !lastElement) return;
+
+      if (event.shiftKey && document.activeElement === firstElement) {
+        event.preventDefault();
+        lastElement.focus();
+      } else if (!event.shiftKey && document.activeElement === lastElement) {
+        event.preventDefault();
+        firstElement.focus();
+      }
+    };
+
+    document.addEventListener("keydown", handleDialogKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleDialogKeyDown);
+    };
+  }, [closeNewProjectModal, showNewProjectModal]);
 
   const handleCreateProject = () => {
     if (newProjectName.trim()) {
-      const newId = createProject(newProjectName.trim());
-      setShowNewProjectModal(false);
+      const newId = createProject(newProjectName.trim(), newProjectModel);
+      closeNewProjectModal();
       setNewProjectName("");
       router.push(`/app/${newId}`);
     }
@@ -36,11 +108,33 @@ export default function DashboardPage() {
     setShowDeleteModal(null);
   };
 
+  const handleImportFile = async (
+    event: ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+
+    try {
+      const parsed = JSON.parse(await file.text()) as unknown;
+      const incoming = extractProjectsFromTransfer(parsed);
+      const lastId = incoming.map((project) => importProject(project)).at(-1);
+      setImportError(null);
+      if (lastId) router.push(`/app/${lastId}`);
+    } catch (error) {
+      setImportError(
+        error instanceof Error
+          ? error.message
+          : "This file is not a valid Iceberg project export.",
+      );
+    }
+  };
+
   const getPhaseConfig = (phase: Phase) => {
     const configs = {
-      ideation: { label: "Discover", color: "bg-warning-muted text-warning", icon: Icons.ideation },
-      research: { label: "Validate", color: "bg-primary-muted text-primary", icon: Icons.research },
-      solution: { label: "Document", color: "bg-success-muted text-success", icon: Icons.solution },
+      ideation: { label: "Discover", icon: Icons.ideation },
+      research: { label: "Validate", icon: Icons.research },
+      solution: { label: "Document", icon: Icons.solution },
     };
     return configs[phase];
   };
@@ -74,160 +168,187 @@ export default function DashboardPage() {
 
   if (!mounted) {
     return (
-      <div className="min-h-screen bg-bg flex items-center justify-center">
-        <Icons.loading className="w-8 h-8 animate-spin text-primary" />
+      <div className="dashboard-shell flex items-center justify-center">
+        <Icons.loading className="h-8 w-8 animate-spin text-fg-muted" />
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-bg">
-      {/* Sidebar */}
-      <aside className="fixed left-0 top-0 bottom-0 w-64 bg-sidebar border-r border-line p-4 flex flex-col">
-        {/* Logo */}
-        <Link href="/" className="flex items-center gap-2.5 mb-8 px-2">
-          <div className="w-9 h-9 rounded-xl bg-primary flex items-center justify-center">
-            <Icons.sparkles className="w-5 h-5 text-primary-foreground" />
+    <div className="dashboard-shell">
+      <aside className="workspace-panel dashboard-sidebar">
+        <Link href="/" className="dashboard-brand">
+          <div className="dashboard-brand-mark">
+            <Icons.sparkles className="h-4 w-4" />
           </div>
-          <span className="font-semibold text-fg text-lg tracking-tight">Iceberg</span>
+          <span className="text-[16px] font-semibold leading-[22px]">Iceberg</span>
         </Link>
 
-        {/* Navigation */}
-        <nav className="flex-1 space-y-1">
-          <Link href="/dashboard" className="flex items-center gap-3 px-3 py-2.5 rounded-xl bg-primary-light text-primary font-medium">
-            <Icons.document className="w-5 h-5" />
+        <nav className="flex-1">
+          <Link href="/dashboard" className="dashboard-nav-item">
+            <Icons.document className="h-4 w-4" />
             <span>Projects</span>
             {projects.length > 0 && (
-              <span className="ml-auto text-xs bg-primary/10 px-2 py-0.5 rounded-full">
-                {projects.length}
-              </span>
+              <span className="dashboard-nav-count">{projects.length}</span>
             )}
           </Link>
         </nav>
       </aside>
 
-      {/* Main content */}
-      <main className="pl-64">
-        {/* Header */}
-        <header className="sticky top-0 z-10 bg-bg/80 backdrop-blur-xl border-b border-line/50">
-          <div className="px-8 h-16 flex items-center justify-between">
-            <div>
-              <h1 className="text-2xl font-bold text-fg tracking-tight">Projects</h1>
-              <p className="text-sm text-fg-muted">
-                {projects.length === 0 
-                  ? "Start exploring problems worth solving" 
-                  : `${projects.length} exploration${projects.length > 1 ? 's' : ''}`}
+      <main className="dashboard-main">
+        <header className="dashboard-header">
+          <div>
+            <h1 className="dashboard-title">Projects</h1>
+            <p className="dashboard-subtitle">
+              {projects.length === 0
+                ? "Start exploring problems worth solving"
+                : `${projects.length} exploration${projects.length > 1 ? "s" : ""}`}
+            </p>
+            {importError && (
+              <p className="mt-2 text-sm text-[var(--workspace-danger)]" role="alert">
+                {importError}
               </p>
-            </div>
-            <div className="flex items-center gap-3">
-              <button
-                onClick={() => setShowNewProjectModal(true)}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-fg text-bg text-sm font-medium hover:bg-fg/90 transition-all"
-              >
-                <Icons.plus className="w-4 h-4" />
-                New Project
-              </button>
-            </div>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <input
+              ref={importInputRef}
+              type="file"
+              accept="application/json,.json"
+              className="sr-only"
+              onChange={handleImportFile}
+            />
+            <button
+              type="button"
+              onClick={() => importInputRef.current?.click()}
+              className="workspace-btn-secondary"
+            >
+              <Icons.upload className="h-4 w-4" />
+              Import
+            </button>
+            <button
+              type="button"
+              onClick={openNewProjectModal}
+              className="workspace-btn-primary"
+            >
+              <Icons.plus className="h-4 w-4" />
+              New Project
+            </button>
           </div>
         </header>
 
         {/* Content */}
-        <div className="p-8">
+        <div>
           {projects.length === 0 ? (
             <motion.div
-              initial={{ opacity: 0, y: 20 }}
+              initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
-              className="text-center py-20"
+              className="py-20 text-center"
             >
-              <div className="w-20 h-20 rounded-3xl bg-bg-secondary flex items-center justify-center mx-auto mb-6">
-                <Icons.search className="w-10 h-10 text-fg-muted" />
+              <div className="dashboard-create-icon mx-auto mb-5">
+                <Icons.search className="h-5 w-5" />
               </div>
-              <h2 className="text-xl font-semibold text-fg mb-2 tracking-tight">No explorations yet</h2>
-              <p className="text-fg-secondary mb-8 max-w-md mx-auto">
+              <h2 className="dashboard-title mb-2">No explorations yet</h2>
+              <p className="dashboard-subtitle mx-auto mb-8 max-w-md">
                 Start by exploring a problem you&apos;re curious about. We&apos;ll help you validate if it&apos;s worth solving.
               </p>
               <button
-                onClick={() => setShowNewProjectModal(true)}
-                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-fg text-bg font-medium hover:bg-fg/90 transition-all"
+                type="button"
+                onClick={openNewProjectModal}
+                className="workspace-btn-primary"
               >
-                <Icons.plus className="w-4 h-4" />
+                <Icons.plus className="h-4 w-4" />
                 Start exploring
               </button>
             </motion.div>
           ) : (
-            <div className="grid lg:grid-cols-2 xl:grid-cols-3 gap-4">
-              {/* New project card */}
+            <div className="dashboard-grid">
               <motion.button
-                onClick={() => setShowNewProjectModal(true)}
-                className="h-[180px] border-2 border-dashed border-line rounded-2xl hover:border-primary hover:bg-primary-light/30 transition-all flex flex-col items-center justify-center group"
+                type="button"
+                onClick={openNewProjectModal}
+                className="dashboard-create-card"
                 whileHover={{ scale: 1.01 }}
                 whileTap={{ scale: 0.99 }}
               >
-                <div className="w-12 h-12 rounded-2xl bg-bg-secondary group-hover:bg-primary-muted flex items-center justify-center mb-3 transition-colors">
-                  <Icons.plus className="w-6 h-6 text-fg-muted group-hover:text-primary transition-colors" />
+                <div className="dashboard-create-icon mb-3">
+                  <Icons.plus className="h-4 w-4" />
                 </div>
-                <span className="font-medium text-fg-secondary group-hover:text-fg transition-colors">New Exploration</span>
+                <span className="dashboard-project-name text-[var(--workspace-muted)]">
+                  New Exploration
+                </span>
               </motion.button>
 
-              {/* Project cards */}
               {projects.map((project, index) => {
                 const phaseConfig = getPhaseConfig(project.currentPhase);
                 const PhaseIcon = phaseConfig.icon;
                 const progress = getProgress(project);
-                
+
                 return (
                   <motion.div
                     key={project.id}
-                    initial={{ opacity: 0, y: 20 }}
+                    initial={{ opacity: 0, y: 12 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ delay: index * 0.05 }}
-                    className="relative group"
+                    className="group relative"
                   >
                     <Link
                       href={`/app/${project.id}`}
-                      className="block h-[180px] bg-surface rounded-2xl border border-line p-5 hover:shadow-lg hover:border-line-hover transition-all"
+                      className="dashboard-project-card"
                     >
-                      <div className="flex items-start justify-between mb-4">
-                        <div className="w-11 h-11 rounded-xl bg-bg-secondary flex items-center justify-center group-hover:bg-primary-muted transition-colors">
-                          <PhaseIcon className="w-5 h-5 text-fg-muted group-hover:text-primary transition-colors" />
+                      <div className="mb-4 flex items-start justify-between">
+                        <div className="dashboard-project-icon">
+                          <PhaseIcon className="h-4 w-4" />
                         </div>
-                        <span className={cn("text-xs font-medium px-2.5 py-1 rounded-full", phaseConfig.color)}>
-                          {phaseConfig.label}
-                        </span>
+                        <span className="dashboard-project-meta">{phaseConfig.label}</span>
                       </div>
-                      
-                      <h3 className="font-semibold text-fg mb-1 group-hover:text-primary transition-colors line-clamp-1">
+
+                      <h3 className="dashboard-project-name mb-1 line-clamp-1">
                         {project.name}
                       </h3>
-                      <p className="text-sm text-fg-muted mb-4">
+                      <p className="dashboard-project-meta mb-4">
                         Updated {formatDate(project.updatedAt)}
                       </p>
 
-                      {/* Progress bar */}
                       <div className="mt-auto">
-                        <div className="flex items-center justify-between text-xs mb-1.5">
-                          <span className="text-fg-muted">{project.messages.length} messages</span>
-                          <span className="font-medium text-fg">{progress}%</span>
+                        <div className="mb-2 flex items-center justify-between">
+                          <span className="dashboard-project-meta">
+                            {project.messages.length} messages
+                          </span>
+                          <span className="dashboard-project-meta">{progress}%</span>
                         </div>
-                        <div className="h-1.5 bg-bg-secondary rounded-full overflow-hidden">
-                          <div 
-                            className="h-full bg-primary rounded-full transition-all"
+                        <div className="dashboard-progress">
+                          <div
+                            className="dashboard-progress-fill"
                             style={{ width: `${progress}%` }}
                           />
                         </div>
                       </div>
                     </Link>
 
-                    {/* Delete button */}
-                    <button
-                      onClick={(e) => {
-                        e.preventDefault();
-                        setShowDeleteModal(project.id);
-                      }}
-                      className="absolute top-3 right-3 p-1.5 rounded-lg bg-surface border border-line opacity-0 group-hover:opacity-100 hover:bg-error-muted hover:border-error/30 hover:text-error transition-all z-10"
-                    >
-                      <Icons.close className="w-3.5 h-3.5" />
-                    </button>
+                    <div className="absolute top-3 right-3 z-10 flex gap-1 opacity-0 group-hover:opacity-100">
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.preventDefault();
+                          downloadProjectTransfer(project);
+                        }}
+                        aria-label={`Export ${project.name}`}
+                        className="workspace-icon-button"
+                      >
+                        <Icons.download className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.preventDefault();
+                          setShowDeleteModal(project.id);
+                        }}
+                        aria-label={`Delete ${project.name}`}
+                        className="workspace-icon-button"
+                      >
+                        <Icons.close className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </motion.div>
                 );
               })}
@@ -244,24 +365,42 @@ export default function DashboardPage() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-fg/10 backdrop-blur-sm"
-            onClick={() => setShowNewProjectModal(false)}
+            onClick={closeNewProjectModal}
           >
             <motion.div
+              ref={newProjectDialogRef}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="new-exploration-title"
+              aria-describedby="new-exploration-description"
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="w-full max-w-md bg-surface rounded-2xl border border-line p-6 shadow-xl"
+              className="dashboard-dialog max-h-[calc(100dvh-2rem)] overflow-y-auto"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between mb-6">
-                <h2 className="text-xl font-semibold text-fg">New Exploration</h2>
+                <h2
+                  id="new-exploration-title"
+                  className="text-xl font-semibold text-fg"
+                >
+                  New Exploration
+                </h2>
                 <button
-                  onClick={() => setShowNewProjectModal(false)}
-                  className="p-2 rounded-lg hover:bg-bg-secondary text-fg-muted hover:text-fg transition-colors"
+                  onClick={closeNewProjectModal}
+                  aria-label="Close new exploration"
+                  className="workspace-icon-button"
                 >
                   <Icons.close className="w-5 h-5" />
                 </button>
               </div>
+
+              <p
+                id="new-exploration-description"
+                className="mb-5 text-sm text-fg-muted"
+              >
+                Choose a starting model. You can change it later in the chat.
+              </p>
 
               <div className="mb-6">
                 <label htmlFor="projectName" className="block text-sm font-medium text-fg mb-2">
@@ -274,25 +413,32 @@ export default function DashboardPage() {
                   onChange={(e) => setNewProjectName(e.target.value)}
                   placeholder="e.g., Meal planning for busy professionals"
                   autoFocus
-                  className="w-full px-4 py-3 rounded-xl bg-input text-fg border border-line placeholder:text-fg-muted/50 focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                  data-initial-focus
+                  className="dashboard-input"
                   onKeyDown={(e) => e.key === "Enter" && handleCreateProject()}
+                />
+              </div>
+
+              <div className="mb-6">
+                <ProjectModelSelector
+                  value={newProjectModel}
+                  onChange={setNewProjectModel}
                 />
               </div>
 
               <div className="flex gap-3">
                 <button
-                  onClick={() => setShowNewProjectModal(false)}
-                  className="flex-1 px-4 py-2.5 rounded-xl border border-line text-fg-secondary hover:bg-bg-secondary transition-all font-medium"
+                  type="button"
+                  onClick={closeNewProjectModal}
+                  className="workspace-btn-secondary flex-1"
                 >
                   Cancel
                 </button>
                 <button
+                  type="button"
                   onClick={handleCreateProject}
                   disabled={!newProjectName.trim()}
-                  className={cn(
-                    "flex-1 px-4 py-2.5 rounded-xl bg-fg text-bg font-medium transition-all",
-                    newProjectName.trim() ? "hover:bg-fg/90" : "opacity-50 cursor-not-allowed"
-                  )}
+                  className="workspace-btn flex-1"
                 >
                   Start exploring
                 </button>
@@ -316,11 +462,11 @@ export default function DashboardPage() {
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="w-full max-w-sm bg-surface rounded-2xl border border-line p-6 shadow-xl"
+              className="dashboard-dialog max-w-sm"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center gap-3 mb-4">
-                <div className="w-10 h-10 rounded-xl bg-error-muted flex items-center justify-center">
+                <div className="dashboard-project-icon">
                   <Icons.error className="w-5 h-5 text-error" />
                 </div>
                 <h2 className="text-lg font-semibold text-fg">Delete Project?</h2>
@@ -332,14 +478,16 @@ export default function DashboardPage() {
 
               <div className="flex gap-3">
                 <button
+                  type="button"
                   onClick={() => setShowDeleteModal(null)}
-                  className="flex-1 px-4 py-2.5 rounded-xl border border-line text-fg-secondary hover:bg-bg-secondary transition-all font-medium"
+                  className="workspace-btn-secondary flex-1"
                 >
                   Cancel
                 </button>
                 <button
+                  type="button"
                   onClick={() => handleDeleteProject(showDeleteModal)}
-                  className="flex-1 px-4 py-2.5 rounded-xl bg-red-500 text-white font-medium hover:bg-red-600 transition-all"
+                  className="workspace-btn-danger flex-1"
                 >
                   Delete
                 </button>

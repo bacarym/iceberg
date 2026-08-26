@@ -1,31 +1,31 @@
 # Agent Handoff — Iceberg
 
 > **Entry point for any AI agent resuming work on this repo.** Read this first.
-> Last updated: 2026-04-24 (late evening — shipped Research v2 M3 + Solution QA follow-ups; both tracks now feature-complete).
+> Last updated: 2026-08-21 (Research model selection, Apify resilience, and deep TikTok Signal Intelligence implemented locally).
 
 ---
 
 ## What Iceberg is
 
-Internal product-discovery tool (Next.js 16, React 19, TypeScript, Tailwind 4, Zustand + localStorage, Gemini + Tavily/Apify). Helps founders find **problems worth solving** before building:
+Internal product-discovery tool (Next.js 16, React 19, TypeScript, Tailwind 4, Zustand + localStorage, Gemini/OpenAI + Tavily/Apify). Helps founders find **problems worth solving** before building:
 
 1. **Discover** (ideation) — AI coach asks clarifying questions about a topic the user is curious about.
-2. **Validate** (research) — multi-source agent research (Reddit, Twitter/X, YouTube, ProductHunt, HN, generic web) via Tavily + Apify. Generates a report with top problems, intensities, user quotes, actionable solutions.
+2. **Validate** (research) — multi-source agent research (Reddit, Twitter/X, TikTok, YouTube, ProductHunt, HN, generic web) via Tavily + Apify. Generates a report with top problems, intensities, user quotes, actionable solutions.
 3. **Solution** — 5-level guided methodology to design a product based on research findings. Ends with either a **Build Brief** (lean PRD, exportable as Markdown / PDF) or a **Scoping Mode** (MVP features → user stories with Given/When/Then acceptance criteria).
 
-No auth, no backend — single-user / small-team localStorage-based. **Branch:** `research-v2` is the working branch.
+No auth, no backend — single-user / small-team localStorage-based.
 
 ---
 
-## Current state (snapshot 2026-04-24 22h35)
+## Current state (snapshot 2026-08-21)
 
 **All green:**
 
-- **`npm test`** → 25 files, 208 tests pass, ~2.5s.
+- **`npm test`** → 46 files, 501 tests pass.
 - **`npx tsc --noEmit`** → clean.
 - **`npm run build`** → exit 0 in ~8s. 14 routes compiled.
 
-**Branch:** `research-v2` (local only; no remote push yet — no remote is configured).
+**Branch:** `fix/chat-apify-resilience` (local work in progress).
 
 **Commits in this session** (newest → oldest; full history via `git log --oneline -25`):
 
@@ -95,7 +95,7 @@ Status M2: `docs/research-v2/milestone-2-done.md`
 
 ### Unchanged from before this session
 
-- `/api/chat`, `/api/solution/analyze`, `/api/solution/welcome` — still the Gemini coach for the conversational parts.
+- `/api/chat`, `/api/solution/analyze`, `/api/solution/welcome` — provider-neutral coach routes driven by the project model.
 - `Phase` type stays `"ideation" | "research" | "solution"` — **no new phase added** (Build deliverables live inline at end of Solution phase, per spec Approach 1).
 
 ---
@@ -113,9 +113,26 @@ Status: `docs/research-v2/milestone-3-done.md`
 
 ### Track B — Solution follow-ups (shipped this session)
 
-- **`src/lib/gemini-client.ts`** — shared `callGemini({ apiKey, prompt, strictHint, temperature, maxOutputTokens, model, responseMimeType })`. Brief / scoping / scoping-refine routes now use it; temperature (0.4/0.5/0.6) and `maxOutputTokens` (4000/4000/1500) preserved per route. `GEMINI_MODEL` is now resolved per call (fixes the module-load staleness foot-gun).
+- **Provider-neutral solution routes** — analyze, welcome, brief, scoping, and scoping-refine use `callModelText` or `callModelJson` from `src/lib/llm/client.ts`. They receive the project model explicitly and share the universal 20,000-token maximum output.
 - **5-15 stories enforcement** — `parseBacklogJSON` returns `null` outside `[5, 15]`; failure falls through to the existing retry + friendly-error path.
 - **Markdown escape** — `backlogToMarkdown` now escapes `\ ` `` ` `` `* _ # > [ ] | ~` in story `title` / `description` and AC `given` / `when` / `then`. `projectName` passes through unchanged.
+
+### Deep TikTok Signal Intelligence (implemented locally)
+
+- **Catalog + planning:** deep-only `tiktok-signal-intelligence` agent with an editable five-lane query plan (pain, desire, workaround, purchase intent, contradiction).
+- **Collection:** bounded recent discovery, durable discovery, comment enrichment, and creator-baseline passes through `clockworks/tiktok-scraper`.
+- **Cost safety:** per-pass `maxTotalChargeUsd` values sum to a hard USD 5 ceiling per TikTok agent; actual Apify usage is captured when available.
+- **Interpretation:** deterministic evidence grading (`emerging`, `established`, `declining`, `insufficient`) stays separate from bounded LLM interpretation.
+- **Cancellation:** cancelling a research run aborts active local scopes and requests remote Apify actor cancellation.
+- **Presentation:** mixed-source reports retain the global product verdict; TikTok-only reports are explicitly labeled as attention evidence, not product validation.
+
+### Global project model (implemented locally)
+
+- **One project-level model:** `Project.modelId` drives Discover, research, Solution, Build Brief, and Scoping.
+- **Default:** legacy and new projects resolve to GPT-5.6 Luna Max (`gpt-5.6-luna`).
+- **Composer behavior:** selecting a model beside the chat composer affects the next request and future work.
+- **Research snapshot:** a plan persists its model on `ResearchRun`; active runs, reruns, added agents, analysis, and synthesis keep that value even if the project model changes.
+- **Provider contract:** all model requests use a universal 20,000-token maximum output and never fall back automatically to another provider.
 
 ## What's NOT shipped (known limits / next candidates)
 
@@ -149,32 +166,43 @@ npm run dev              # http://localhost:3000
 npm run dev:fresh        # wipes .next first — use after deleting routes or on stale-cache errors
 
 # Quality gates
-npm test                 # 181 tests, ~2.5s
+npm test                 # 501 tests, ~6s
 npx tsc --noEmit         # type check, ~3s
 npm run build            # prod build, ~7.6s
 
 # Env required in .env.local (gitignored):
-#   GEMINI_API_KEY=...
-#   GEMINI_MODEL=gemini-2.0-flash  (optional, default)
+#   OPENAI_API_KEY=...              (required for the default GPT-5.6 Luna Max model)
+#   GEMINI_API_KEY=...              (required when a Gemini model is selected)
 #   TAVILY_API_KEY=...
 #   APIFY_API_KEY=...              (required for apify-* sources)
+#   APIFY_API_KEY_FALLBACK=...     (optional, safe start-only failover)
 #   APIFY_REDDIT_ACTOR_ID=...      (optional overrides per source)
 #   APIFY_TWITTER_ACTOR_ID=...
 #   APIFY_YOUTUBE_ACTOR_ID=...
 #   APIFY_PRODUCTHUNT_ACTOR_ID=...
+#   APIFY_TIKTOK_ACTOR_ID=clockworks/tiktok-scraper
+#   APIFY_TIKTOK_ACTOR_BUILD=0.0.596
 ```
 
 The `.runs/` directory is created on demand by the research orchestrator and is gitignored.
+
+The project model applies to every AI task. Research plans snapshot it per run
+for planning, per-agent analysis, reruns, added agents, and final synthesis.
+Supported IDs are `gemini-3.5-flash`, `gemini-3.6-flash`,
+`gemini-3.7-flash`, `gpt-5.6-sol` (OpenAI), `gpt-5.6-terra` (Terra Max),
+`gpt-5.6-luna` (default, maximum reasoning), and `gpt-5.6-luna-ultra`.
+Model retries stay on the selected
+provider; there is no automatic cross-provider fallback.
 
 ### ⚠️ Server restart gotchas
 
 Next.js Turbopack + our setup has a few sharp edges. Restart (and sometimes wipe `.next`) when:
 
-- **You changed `.env.local`** — Next only reads env at startup; changes to `GEMINI_API_KEY`, `TAVILY_API_KEY`, `APIFY_API_KEY` or any actor-ID override need a dev-server restart to take effect. Running routes keep using the old values otherwise.
+- **You changed `.env.local`** — Next only reads env at startup; changes to `GEMINI_API_KEY`, `OPENAI_API_KEY`, `TAVILY_API_KEY`, `APIFY_API_KEY`, `APIFY_API_KEY_FALLBACK`, actor-ID overrides, or `APIFY_TIKTOK_ACTOR_BUILD` need a dev-server restart to take effect. Running routes keep using the old values otherwise.
 - **You deleted or renamed an API route** — stale type artifacts in `.next/dev/types/validator.ts` still reference the deleted path and break `npm run build`. We hit this exactly when v1 research routes were deleted. Fix: `rm -rf .next && npm run build` (or `npm run dev:fresh` for dev).
 - **You changed `next.config.ts`, `tailwind.config.ts`, `postcss.config.mjs`, `tsconfig.json`, or `vitest.config.ts`** — restart required (HMR doesn't reload these).
 - **You added a new route file** under `src/app/api/` — usually HMR picks it up, but a restart is safer on first add.
-- **`.runs/` accumulates stale runs** — cleanup cron is a Research v2 M3 TODO; for now, `rm -rf .runs` manually if FS hygiene matters. No restart needed after.
+- **`.runs/` cleanup** — the debounced cleanup scheduler removes runs older than 24 hours when research handlers receive traffic. No restart is needed.
 - **`localStorage` schema changed** (e.g., a new field on `Project`) — the app is defensive (optional fields everywhere), but if a legacy project is crashing the UI, tell the user to clear site data in devtools OR open a fresh project. No code-level migration is written.
 - **Build error mentions a missing module in `.next/dev/`** — always the stale-artifacts issue. `rm -rf .next && npm run build`.
 
@@ -188,7 +216,7 @@ Next.js Turbopack + our setup has a few sharp edges. Restart (and sometimes wipe
 src/
 ├── app/
 │   ├── api/
-│   │   ├── chat/route.ts                          # conversational coach (Gemini, ideation + solution phases)
+│   │   ├── chat/route.ts                          # provider-neutral conversational coach
 │   │   ├── research/
 │   │   │   ├── plan/route.ts                      # v2 planner (catalog-aware)
 │   │   │   ├── run/route.ts                       # v2 dispatcher (start/rerun-agent/add-agent/cancel)
@@ -215,13 +243,15 @@ src/
 │   ├── sidebar/                                   # phase navigation
 │   └── ui/icons.tsx                               # Icons object backed by lucide-react
 ├── lib/
-│   ├── gemini-client.ts                           # shared callGemini helper (used by all solution routes)
+│   ├── llm/models.ts                              # global model catalog and Luna default
+│   ├── llm/client.ts                              # provider-neutral Gemini/OpenAI client
+│   ├── gemini-client.ts                           # legacy Gemini-only compatibility helper
 │   ├── brief-generator.ts                         # brief prompt + JSON parser + markdown serializer
 │   ├── scoping-generator.ts                       # backlog prompt + parsers; enforces 5-15 stories
 │   ├── export.ts                                  # markdown/PDF export helpers (escapes markdown in backlog)
 │   ├── research/
 │   │   ├── catalog.ts                             # AGENT_CATALOG (8 agents)
-│   │   ├── planner.ts                             # Gemini → ResearchRun draft
+│   │   ├── planner.ts                             # selected model → ResearchRun draft
 │   │   ├── orchestrator.ts                        # runSingleAgent + finalizeRunState + runPlan; Tavily fallback
 │   │   ├── synthesizer.ts                         # per-agent analyze + final synthesis
 │   │   ├── run-store.ts                           # race-safe FS persistence + cleanupStaleRuns
@@ -248,7 +278,7 @@ If you're a new agent (or future-me) picking this up:
 
 1. Read this file.
 2. `git status` and `git log --oneline -10` — confirm no uncommitted work and where we are.
-3. `npm test && npx tsc --noEmit && npm run build` — confirm everything still green (should be 208 tests pass).
+3. `npm test && npx tsc --noEmit && npm run build` — confirm everything still green (should be 501 tests pass).
 4. Both Research v2 and Solution Finalization are feature-complete. The **Not shipped** section above lists optional polish (coverage metric, merge-semantic variant of keep-previous rerun, Playwright E2E). Ask the user what's next if unclear.
 5. If starting a substantial new feature, run the brainstorming flow (`docs/superpowers/specs/`) first, don't jump to code.
 

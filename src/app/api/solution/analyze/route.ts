@@ -1,6 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
-
-const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.0-flash";
+import {
+  parseConversationMessages,
+  screenshotContextNote,
+} from "@/lib/chat-images";
+import {
+  ModelClientError,
+  callModelJson,
+  callModelText,
+} from "@/lib/llm/client";
+import {
+  DEFAULT_APP_MODEL_ID,
+  isAppModelId,
+  type AppModelId,
+} from "@/lib/llm/models";
+import type { ProductSpec } from "@/types";
 
 // Types for solution design
 interface LevelDecision {
@@ -50,6 +63,456 @@ interface ResearchContext {
       agentCount: number;
     };
   };
+}
+
+type LevelNumber = 1 | 2 | 3 | 4 | 5;
+type ConversationPhase =
+  | "intro"
+  | "starting_level_1"
+  | "in_level"
+  | "completing_level"
+  | "all_complete";
+
+interface AnalysisLevelStatus {
+  complete: boolean;
+  decisions: Record<string, string>;
+}
+
+interface SolutionAnalysis {
+  conversationPhase: ConversationPhase;
+  currentLevel: LevelNumber;
+  levelStatus: Record<`${LevelNumber}`, AnalysisLevelStatus>;
+  newDecisions: Record<string, string>;
+  userAskedForRecommendation: boolean;
+  needsChallenge: boolean;
+  levelJustCompleted: LevelNumber | null;
+  contradictions: Array<{
+    type: "research" | "previous_decision";
+    description: string;
+    suggestion: string;
+  }>;
+  nextQuestion: {
+    level: LevelNumber;
+    question: string;
+    reasoning: string;
+  };
+  isAllComplete: boolean;
+  productSpec: ProductSpec | null;
+}
+
+interface AnalyzeRequestBody {
+  messages: unknown;
+  currentState: SolutionState | null;
+  researchContext: ResearchContext;
+  modelId?: unknown;
+  productSpec?: unknown;
+  briefMarkdown?: unknown;
+}
+
+const DECISION_FIELDS = [
+  "customer_type",
+  "paying_customer",
+  "problem_to_solve",
+  "what_software_cannot_solve",
+  "business_model",
+  "success_metric",
+  "trigger_timing",
+  "trigger_description",
+  "product_format",
+  "tracking_approach",
+  "privacy_consideration",
+  "interaction_type",
+  "number_of_steps",
+  "key_inputs",
+  "decision_logic",
+  "core_flow_description",
+  "results_display",
+  "trust_elements",
+  "disagreement_handling",
+  "alternative_exploration",
+  "call_to_action",
+  "cta_description",
+  "key_metrics",
+  "attribution_model",
+  "roi_proof_method",
+  "iteration_plan",
+] as const;
+
+type DecisionField = (typeof DECISION_FIELDS)[number];
+type NullableDecisions = Record<DecisionField, string | null>;
+
+const DECISION_LEVEL_BY_FIELD: Record<DecisionField, LevelNumber> = {
+  customer_type: 1,
+  paying_customer: 1,
+  problem_to_solve: 1,
+  what_software_cannot_solve: 1,
+  business_model: 1,
+  success_metric: 1,
+  trigger_timing: 2,
+  trigger_description: 2,
+  product_format: 2,
+  tracking_approach: 2,
+  privacy_consideration: 2,
+  interaction_type: 3,
+  number_of_steps: 3,
+  key_inputs: 3,
+  decision_logic: 3,
+  core_flow_description: 3,
+  results_display: 4,
+  trust_elements: 4,
+  disagreement_handling: 4,
+  alternative_exploration: 4,
+  call_to_action: 4,
+  cta_description: 4,
+  key_metrics: 5,
+  attribution_model: 5,
+  roi_proof_method: 5,
+  iteration_plan: 5,
+};
+
+interface WireAnalysisLevelStatus {
+  complete: boolean;
+  decisions: NullableDecisions;
+}
+
+interface WireSolutionAnalysis {
+  conversationPhase: ConversationPhase;
+  currentLevel: LevelNumber;
+  levelStatus: Record<`${LevelNumber}`, WireAnalysisLevelStatus>;
+  newDecisions: NullableDecisions;
+  userAskedForRecommendation: boolean;
+  needsChallenge: boolean;
+  levelJustCompleted: LevelNumber | null;
+  contradictions: SolutionAnalysis["contradictions"];
+  nextQuestion: SolutionAnalysis["nextQuestion"];
+  isAllComplete: boolean;
+  productSpec: ProductSpec | null;
+}
+
+function strictObject(properties: Record<string, unknown>) {
+  return {
+    type: "object",
+    properties,
+    required: Object.keys(properties),
+    additionalProperties: false,
+  };
+}
+
+const NULLABLE_STRING_SCHEMA = { type: ["string", "null"] };
+const DECISIONS_SCHEMA = strictObject(
+  Object.fromEntries(
+    DECISION_FIELDS.map((field) => [field, NULLABLE_STRING_SCHEMA]),
+  ),
+);
+const LEVEL_STATUS_SCHEMA = strictObject({
+  complete: { type: "boolean" },
+  decisions: DECISIONS_SCHEMA,
+});
+const PRODUCT_SPEC_SCHEMA = strictObject({
+  strategy: strictObject({
+    customer: { type: "string" },
+    problem: { type: "string" },
+    businessModel: { type: "string" },
+    successMetric: { type: "string" },
+  }),
+  userExperience: strictObject({
+    trigger: { type: "string" },
+    format: { type: "string" },
+    tracking: { type: "string" },
+  }),
+  coreMechanics: strictObject({
+    flow: { type: "string" },
+    logic: { type: "string" },
+    inputs: { type: "string" },
+  }),
+  resultsAndTrust: strictObject({
+    display: { type: "string" },
+    trustElements: { type: "string" },
+    alternatives: { type: "string" },
+    cta: { type: "string" },
+  }),
+  measurement: strictObject({
+    keyMetrics: { type: "string" },
+    attribution: { type: "string" },
+    roiProof: { type: "string" },
+  }),
+});
+const SOLUTION_ANALYSIS_SCHEMA = strictObject({
+  conversationPhase: {
+    type: "string",
+    enum: [
+      "intro",
+      "starting_level_1",
+      "in_level",
+      "completing_level",
+      "all_complete",
+    ],
+  },
+  currentLevel: { type: "integer", minimum: 1, maximum: 5 },
+  levelStatus: strictObject({
+    "1": LEVEL_STATUS_SCHEMA,
+    "2": LEVEL_STATUS_SCHEMA,
+    "3": LEVEL_STATUS_SCHEMA,
+    "4": LEVEL_STATUS_SCHEMA,
+    "5": LEVEL_STATUS_SCHEMA,
+  }),
+  newDecisions: DECISIONS_SCHEMA,
+  userAskedForRecommendation: { type: "boolean" },
+  needsChallenge: { type: "boolean" },
+  levelJustCompleted: {
+    anyOf: [
+      { type: "null" },
+      { type: "integer", minimum: 1, maximum: 5 },
+    ],
+  },
+  contradictions: {
+    type: "array",
+    items: strictObject({
+      type: {
+        type: "string",
+        enum: ["research", "previous_decision"],
+      },
+      description: { type: "string" },
+      suggestion: { type: "string" },
+    }),
+  },
+  nextQuestion: strictObject({
+    level: { type: "integer", minimum: 1, maximum: 5 },
+    question: { type: "string" },
+    reasoning: { type: "string" },
+  }),
+  isAllComplete: { type: "boolean" },
+  productSpec: {
+    anyOf: [{ type: "null" }, PRODUCT_SPEC_SCHEMA],
+  },
+});
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isLevelNumber(value: unknown): value is LevelNumber {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 1 &&
+    value <= 5
+  );
+}
+
+function isNullableDecisions(value: unknown): value is NullableDecisions {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === DECISION_FIELDS.length &&
+    DECISION_FIELDS.every(
+      (field) =>
+        field in value &&
+        (typeof value[field] === "string" || value[field] === null),
+    )
+  );
+}
+
+function hasStringFields(
+  value: unknown,
+  fields: readonly string[],
+): value is Record<string, string> {
+  return (
+    isRecord(value) &&
+    fields.every((field) => typeof value[field] === "string")
+  );
+}
+
+function isProductSpec(value: unknown): value is ProductSpec {
+  if (!isRecord(value)) return false;
+  return (
+    hasStringFields(value.strategy, [
+      "customer",
+      "problem",
+      "businessModel",
+      "successMetric",
+    ]) &&
+    hasStringFields(value.userExperience, [
+      "trigger",
+      "format",
+      "tracking",
+    ]) &&
+    hasStringFields(value.coreMechanics, ["flow", "logic", "inputs"]) &&
+    hasStringFields(value.resultsAndTrust, [
+      "display",
+      "trustElements",
+      "alternatives",
+      "cta",
+    ]) &&
+    hasStringFields(value.measurement, [
+      "keyMetrics",
+      "attribution",
+      "roiProof",
+    ])
+  );
+}
+
+function isWireAnalysisLevelStatus(
+  value: unknown,
+): value is WireAnalysisLevelStatus {
+  return (
+    isRecord(value) &&
+    typeof value.complete === "boolean" &&
+    isNullableDecisions(value.decisions)
+  );
+}
+
+function isWireSolutionAnalysis(value: unknown): value is WireSolutionAnalysis {
+  if (!isRecord(value)) return false;
+  const levelStatus = value.levelStatus;
+  if (!isRecord(levelStatus)) return false;
+  const phases: ConversationPhase[] = [
+    "intro",
+    "starting_level_1",
+    "in_level",
+    "completing_level",
+    "all_complete",
+  ];
+  const nextQuestion = value.nextQuestion;
+  const contradictions = value.contradictions;
+  return (
+    typeof value.conversationPhase === "string" &&
+    phases.includes(value.conversationPhase as ConversationPhase) &&
+    isLevelNumber(value.currentLevel) &&
+    ["1", "2", "3", "4", "5"].every((level) =>
+      isWireAnalysisLevelStatus(levelStatus[level]),
+    ) &&
+    isNullableDecisions(value.newDecisions) &&
+    typeof value.userAskedForRecommendation === "boolean" &&
+    typeof value.needsChallenge === "boolean" &&
+    (value.levelJustCompleted === null ||
+      isLevelNumber(value.levelJustCompleted)) &&
+    Array.isArray(contradictions) &&
+    contradictions.every(
+      (contradiction) =>
+        isRecord(contradiction) &&
+        (contradiction.type === "research" ||
+          contradiction.type === "previous_decision") &&
+        typeof contradiction.description === "string" &&
+        typeof contradiction.suggestion === "string",
+    ) &&
+    isRecord(nextQuestion) &&
+    isLevelNumber(nextQuestion.level) &&
+    typeof nextQuestion.question === "string" &&
+    typeof nextQuestion.reasoning === "string" &&
+    typeof value.isAllComplete === "boolean" &&
+    (value.productSpec === null || isProductSpec(value.productSpec))
+  );
+}
+
+function isSemanticallyValidSolutionAnalysis(
+  analysis: WireSolutionAnalysis,
+): boolean {
+  if (!analysis.isAllComplete) return true;
+
+  return (
+    analysis.productSpec !== null &&
+    (["1", "2", "3", "4", "5"] as const).every(
+      (level) => analysis.levelStatus[level].complete,
+    )
+  );
+}
+
+function normalizeDecisions(
+  decisions: NullableDecisions,
+): Record<string, string> {
+  return Object.fromEntries(
+    DECISION_FIELDS.flatMap((field) => {
+      const value = decisions[field];
+      return typeof value === "string" ? [[field, value]] : [];
+    }),
+  );
+}
+
+function normalizeSolutionAnalysis(
+  analysis: WireSolutionAnalysis,
+): SolutionAnalysis {
+  return {
+    ...analysis,
+    levelStatus: {
+      "1": {
+        ...analysis.levelStatus["1"],
+        decisions: normalizeDecisions(analysis.levelStatus["1"].decisions),
+      },
+      "2": {
+        ...analysis.levelStatus["2"],
+        decisions: normalizeDecisions(analysis.levelStatus["2"].decisions),
+      },
+      "3": {
+        ...analysis.levelStatus["3"],
+        decisions: normalizeDecisions(analysis.levelStatus["3"].decisions),
+      },
+      "4": {
+        ...analysis.levelStatus["4"],
+        decisions: normalizeDecisions(analysis.levelStatus["4"].decisions),
+      },
+      "5": {
+        ...analysis.levelStatus["5"],
+        decisions: normalizeDecisions(analysis.levelStatus["5"].decisions),
+      },
+    },
+    newDecisions: normalizeDecisions(analysis.newDecisions),
+  };
+}
+
+function buildUpdatedState(
+  currentState: SolutionState | null,
+  analysis: SolutionAnalysis,
+): SolutionState {
+  const levels = ([1, 2, 3, 4, 5] as const).map((level) => {
+    const priorDecisions =
+      currentState?.levels.find((entry) => entry.level === level)?.decisions ??
+      {};
+    const decisions = {
+      ...priorDecisions,
+      ...analysis.levelStatus[`${level}`].decisions,
+    };
+
+    for (const field of DECISION_FIELDS) {
+      const value = analysis.newDecisions[field];
+      if (
+        typeof value === "string" &&
+        DECISION_LEVEL_BY_FIELD[field] === level
+      ) {
+        decisions[field] = value;
+      }
+    }
+
+    return {
+      level,
+      decisions,
+      isComplete: analysis.levelStatus[`${level}`].complete,
+      summary: Object.entries(decisions)
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([key, value]) => `${key}: ${value}`)
+        .join(", "),
+    };
+  });
+  const isComplete =
+    analysis.isAllComplete &&
+    analysis.productSpec !== null &&
+    levels.every((level) => level.isComplete);
+
+  return {
+    currentLevel: analysis.currentLevel,
+    levels,
+    isComplete,
+  };
+}
+
+function readRequestedModel(
+  value: unknown,
+): { ok: true; modelId: AppModelId } | { ok: false } {
+  if (value === undefined) {
+    return { ok: true, modelId: DEFAULT_APP_MODEL_ID };
+  }
+  return isAppModelId(value)
+    ? { ok: true, modelId: value }
+    : { ok: false };
 }
 
 // Prompt to analyze user response and extract decisions
@@ -291,30 +754,211 @@ Present the full product spec with all decisions made.
 ## LANGUAGE
 Match the user's language. Detect the language from the most recent user message and reply in the same language. If the user writes in French, reply in French. If in English, reply in English. If they switch languages mid-conversation, follow the switch. Never force a language.`;
 
+const FOLLOWUP_PROMPT = `You are an expert product design coach. The 5-level solution methodology is already complete.
+
+The founder has a locked product spec and may also have a Build Brief. Your job is follow-up work, not restarting discovery.
+
+## WHAT YOU DO NOW
+- Answer requests for functional descriptions of journeys and screens
+- Propose UX mechanics grounded in their research and spec
+- Help refine the brief, backlog, or next experiment
+- If they ask to relaunch research, use the existing research first and propose a focused UX research brief they can run in Validate. Do not pretend you launched a new scrape.
+
+## SCREEN AND JOURNEY SPECS
+When they ask for designer-ready functional descriptions:
+- Start with a short journey map, then one compact spec per screen
+- Each screen: purpose, user, entry, main actions, success, empty/error
+- Do NOT invent visual UI: no colors, type, layout, components, or mock-looking copy
+- Stay consistent with the locked spec and brief
+- Keep the first answer under 1,200 words. If more remains, cover the highest-priority journeys and say what you will detail next.
+
+## RULES
+1. Do NOT restart Level 1-5 questions
+2. Do NOT ask them to re-confirm strategy unless they explicitly want to change it
+3. Do NOT invent research findings that are not in the context
+4. Match the user's language`;
+
+const FOLLOW_UP_MESSAGE_LIMIT = 16;
+
+function shouldUseSolutionFollowUp(
+  currentState: SolutionState | null,
+  productSpec: unknown,
+  briefMarkdown: unknown,
+): boolean {
+  return (
+    currentState?.isComplete === true ||
+    isProductSpec(productSpec) ||
+    (typeof briefMarkdown === "string" && briefMarkdown.trim().length > 0)
+  );
+}
+
+function slimFollowUpMessages<T extends { role: string; content: string; images?: unknown }>(
+  messages: T[],
+): T[] {
+  const recent = messages.slice(-FOLLOW_UP_MESSAGE_LIMIT);
+  return recent
+    .map((message, index) => {
+      if (index === recent.length - 1) return message;
+      const { images: _images, ...rest } = message;
+      void _images;
+      return rest as T;
+    })
+    .filter(
+      (message) =>
+        message.content.trim().length > 0 ||
+        (Array.isArray(message.images) && message.images.length > 0),
+    );
+}
+
+function formatFollowUpResearch(researchContext: ResearchContext): string {
+  const selected = researchContext.selectedProblem;
+  const top = (researchContext.researchReport?.topProblems ?? []).slice(0, 3);
+  return `### SELECTED PROBLEM
+${selected ? `**${selected.problem}** (${selected.intensity}/10)
+${selected.evidence}${selected.quote ? `\nQuote: "${selected.quote}"` : ""}` : "No specific problem selected"}
+
+### TOP PROBLEMS
+${top.length ? top.map((problem, index) => `${index + 1}. ${problem.problem} (${problem.intensity}/10)`).join("\n") : "None"}`;
+}
+
+function formatResearchContext(researchContext: ResearchContext): string {
+  return `### SELECTED PROBLEM
+${researchContext.selectedProblem ? `
+**Problem:** "${researchContext.selectedProblem.problem}"
+**Intensity:** ${researchContext.selectedProblem.intensity}/10
+**Evidence:** ${researchContext.selectedProblem.evidence}
+${researchContext.selectedProblem.quote ? `**User Quote:** "${researchContext.selectedProblem.quote}"` : ""}
+${researchContext.selectedProblem.solutions?.length ? `**Solutions from Research:** ${researchContext.selectedProblem.solutions.join(" | ")}` : ""}
+` : "No specific problem selected"}
+
+### FULL RESEARCH DATA
+${researchContext.researchReport ? `
+**Topic:** ${researchContext.researchReport.title}
+**Total Sources:** ${researchContext.researchReport.stats?.totalSources || "N/A"}
+
+**KEY INSIGHTS:**
+${researchContext.researchReport.insights.map((insight, index) => `${index + 1}. ${insight}`).join("\n")}
+
+**ALL PROBLEMS WITH QUOTES:**
+${researchContext.researchReport.topProblems.map((problem, index) => `
+${index + 1}. **${problem.problem}** (${problem.intensity}/10)
+   Evidence: ${problem.evidence}
+   ${problem.quote ? `Quote: "${problem.quote}"` : ""}
+   ${problem.solutions?.length ? `Solutions: ${problem.solutions.join("; ")}` : ""}
+`).join("")}
+
+${researchContext.researchReport.fullReport ? `
+**EXCERPT FROM FULL REPORT:**
+${researchContext.researchReport.fullReport.slice(0, 2000)}...
+` : ""}
+` : "No research report available"}`;
+}
+
 export async function POST(req: NextRequest) {
   try {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      return NextResponse.json({ error: "Missing GEMINI_API_KEY" }, { status: 500 });
+    const {
+      messages,
+      currentState,
+      researchContext,
+      modelId: requestedModelId,
+      productSpec: requestedProductSpec,
+      briefMarkdown: requestedBriefMarkdown,
+    }: AnalyzeRequestBody = await req.json();
+    const requestedModel = readRequestedModel(requestedModelId);
+    if (!requestedModel.ok) {
+      return NextResponse.json(
+        { error: "Unsupported model" },
+        { status: 400 },
+      );
+    }
+    const parsedMessages = parseConversationMessages(messages ?? []);
+    if (!parsedMessages.ok) {
+      return NextResponse.json(
+        { error: parsedMessages.error },
+        { status: 400 },
+      );
+    }
+    const conversation = parsedMessages.messages;
+    const conversationImages = conversation.flatMap(
+      (message) => message.images ?? [],
+    );
+    const modelId = requestedModel.modelId;
+
+    if (
+      shouldUseSolutionFollowUp(
+        currentState,
+        requestedProductSpec,
+        requestedBriefMarkdown,
+      )
+    ) {
+      const briefMarkdown =
+        typeof requestedBriefMarkdown === "string"
+          ? requestedBriefMarkdown
+          : "";
+      const productSpec = isProductSpec(requestedProductSpec)
+        ? requestedProductSpec
+        : null;
+      const followUpState: SolutionState = {
+        currentLevel: currentState?.currentLevel ?? 5,
+        levels: currentState?.levels ?? [],
+        isComplete: true,
+      };
+      const followUpSystem = `${FOLLOWUP_PROMPT}
+
+## LOCKED PRODUCT SPEC
+${productSpec ? JSON.stringify(productSpec, null, 2) : "Not provided — use the conversation and current state."}
+
+## BUILD BRIEF
+${briefMarkdown || "No brief attached."}
+
+## CURRENT STATE
+${JSON.stringify(followUpState, null, 2)}
+
+## RESEARCH CONTEXT
+${formatFollowUpResearch(researchContext || {})}
+
+Generate your response now.`;
+      const followUpMessages = slimFollowUpMessages(conversation);
+      if (followUpMessages.length === 0) {
+        return NextResponse.json(
+          { error: "A follow-up message is required." },
+          { status: 400 },
+        );
+      }
+      const responseMessage = (
+        await callModelText({
+          modelId,
+          system: followUpSystem,
+          messages: followUpMessages,
+          temperature: 0.7,
+          allowIncomplete: true,
+        })
+      ).trim();
+
+      return NextResponse.json({
+        message: responseMessage,
+        analysis: {
+          currentLevel: followUpState.currentLevel,
+          newDecisions: {},
+          contradictions: [],
+          isAllComplete: true,
+          productSpec,
+        },
+        state: followUpState,
+        nextStep: "solution_complete",
+      });
     }
 
-    const { 
-      messages, 
-      currentState, 
-      researchContext 
-    }: {
-      messages: Array<{ role: string; content: string }>;
-      currentState: SolutionState | null;
-      researchContext: ResearchContext;
-    } = await req.json();
-
     // STEP 1: Analyze the conversation to extract decisions
-    const analysisPayload = {
-      contents: [
-        {
-          role: "user",
-          parts: [{
-            text: `## COMPLETE RESEARCH CONTEXT - USE THIS DATA IN EVERY QUESTION
+    const analysisPrompt = `${ANALYSIS_PROMPT}
+
+## STRICT OUTPUT SCHEMA
+Return one JSON object that matches this schema exactly:
+${JSON.stringify(SOLUTION_ANALYSIS_SCHEMA)}
+Every decision property is required. Use null when no decision has been made;
+never invent a value to replace null.
+
+## COMPLETE RESEARCH CONTEXT - USE THIS DATA IN EVERY QUESTION
 
 ${researchContext.selectedProblem ? `
 ### SELECTED PROBLEM TO SOLVE
@@ -363,71 +1007,26 @@ ${researchContext.researchReport.fullReport.length > 4000 ? '\n... [Report trunc
 ${currentState ? JSON.stringify(currentState, null, 2) : 'No previous state - this is the start of solution phase'}
 
 ## CONVERSATION HISTORY
-${messages.map(m => `${m.role.toUpperCase()}: ${m.content}`).join('\n\n')}
+${conversation.map(m => `${m.role.toUpperCase()}: ${m.content}`).join('\n\n')}${screenshotContextNote(conversationImages.length)}
 
 ---
 CRITICAL: Use SPECIFIC data from the research above (quotes, evidence, problem names, insights) in your analysis. Do NOT be generic.
-Analyze this conversation and extract decisions. Respond with JSON only.`
-          }]
-        }
-      ],
-      systemInstruction: {
-        parts: [{ text: ANALYSIS_PROMPT }]
-      },
-      generationConfig: {
-        temperature: 0.3, // Lower temperature for analysis
-        maxOutputTokens: 2000,
-      }
-    };
+Analyze this conversation and extract decisions. Respond with JSON only.`;
 
-    const analysisUrl = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${apiKey}`;
-    
-    const analysisRes = await fetch(analysisUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(analysisPayload),
+    const wireAnalysis = await callModelJson<WireSolutionAnalysis>({
+      modelId,
+      prompt: analysisPrompt,
+      temperature: 0.3,
+      schemaName: "solution_analysis",
+      schema: SOLUTION_ANALYSIS_SCHEMA,
+      images: conversationImages,
+      decode: isWireSolutionAnalysis,
+      validate: isSemanticallyValidSolutionAnalysis,
     });
-
-    if (!analysisRes.ok) {
-      const errText = await analysisRes.text();
-      console.error("Analysis API error:", errText);
-      return NextResponse.json({ error: "Analysis failed" }, { status: 500 });
-    }
-
-    const analysisData = await analysisRes.json();
-    const analysisText = analysisData.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
-    
-    // Parse analysis result (handle markdown code blocks)
-    let analysis;
-    try {
-      const cleanedText = analysisText.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
-      analysis = JSON.parse(cleanedText);
-    } catch (e) {
-      console.error("Failed to parse analysis:", analysisText);
-      analysis = {
-        currentLevel: currentState?.currentLevel || 1,
-        levelStatus: {},
-        newDecisions: {},
-        contradictions: [],
-        nextQuestion: {
-          level: 1,
-          question: "Let's start with the fundamentals. Based on your research, who is your customer - the company experiencing this issue, or the end users complaining about it?",
-          reasoning: "Need to establish customer type first"
-        },
-        isAllComplete: false,
-        productSpec: null
-      };
-    }
+    const analysis = normalizeSolutionAnalysis(wireAnalysis);
 
     // STEP 2: Generate conversational response
-    const conversationPayload = {
-      contents: messages.map(m => ({
-        role: m.role === "assistant" ? "model" : "user",
-        parts: [{ text: m.content }]
-      })),
-      systemInstruction: {
-        parts: [{
-          text: `${CONVERSATION_PROMPT}
+    const conversationSystem = `${CONVERSATION_PROMPT}
 
 ## ANALYSIS RESULT (use this to guide your response)
 ${JSON.stringify(analysis, null, 2)}
@@ -510,44 +1109,19 @@ A LEVEL WAS JUST COMPLETED. Start with summary:
 Now let's move to **Level ${analysis.levelJustCompleted + 1}**..."
 ` : ''}
 
-Generate your response now.`
-        }]
-      },
-      generationConfig: {
+Generate your response now.`;
+    const responseMessage = (
+      await callModelText({
+        modelId,
+        system: conversationSystem,
+        messages: conversation,
         temperature: 0.7,
-        maxOutputTokens: 1500, // Increased for detailed recommendations
-      }
-    };
-
-    const conversationRes = await fetch(analysisUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(conversationPayload),
-    });
-
-    if (!conversationRes.ok) {
-      const errText = await conversationRes.text();
-      console.error("Conversation API error:", errText);
-      return NextResponse.json({ error: "Conversation generation failed" }, { status: 500 });
-    }
-
-    const conversationData = await conversationRes.json();
-    const responseMessage = conversationData.candidates?.[0]?.content?.parts?.[0]?.text || 
-      "I'm having trouble processing that. Could you rephrase?";
+      })
+    ).trim();
 
     // Build updated state
-    const updatedState: SolutionState = {
-      currentLevel: analysis.currentLevel || 1,
-      levels: Object.entries(analysis.levelStatus || {}).map(([level, data]: [string, any]) => ({
-        level: parseInt(level),
-        decisions: data.decisions || {},
-        isComplete: data.complete || false,
-        summary: Object.entries(data.decisions || {})
-          .map(([k, v]) => `${k}: ${v}`)
-          .join(', ')
-      })),
-      isComplete: analysis.isAllComplete || false
-    };
+    const updatedState = buildUpdatedState(currentState, analysis);
+    const solutionComplete = updatedState.isComplete;
 
     return NextResponse.json({
       message: responseMessage,
@@ -555,14 +1129,19 @@ Generate your response now.`
         currentLevel: analysis.currentLevel,
         newDecisions: analysis.newDecisions,
         contradictions: analysis.contradictions,
-        isAllComplete: analysis.isAllComplete,
+        isAllComplete: solutionComplete,
         productSpec: analysis.productSpec
       },
       state: updatedState,
-      nextStep: analysis.isAllComplete ? "solution_complete" : `solution_level_${analysis.currentLevel}`
+      nextStep: solutionComplete ? "solution_complete" : `solution_level_${analysis.currentLevel}`
     });
 
   } catch (error) {
+    if (error instanceof ModelClientError) {
+      console.error("Solution analyze model error:", error.code, error.message);
+      const status = error.code === "configuration" ? 503 : 502;
+      return NextResponse.json({ error: error.message }, { status });
+    }
     console.error("Solution analyze error:", error);
     return NextResponse.json(
       { error: "Internal server error" },

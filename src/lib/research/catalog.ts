@@ -125,6 +125,22 @@ export const AGENT_CATALOG: AgentDefinition[] = [
     minResultsToBeUseful: 3,
   },
   {
+    id: "tiktok-signal-intelligence",
+    name: "TikTok Signal Intelligence",
+    emoji: "🎵",
+    sourceId: "apify-tiktok",
+    category: "discussions",
+    description:
+      "Finds recurring TikTok demand, pain, workaround, purchase, and contradiction signals, then validates them across independent creators.",
+    queryTemplate: "{topic}",
+    sourceParams: {
+      maxItems: 100,
+    },
+    intensityWeight: 0.8,
+    minResultsToBeUseful: 3,
+    availableModes: ["deep"],
+  },
+  {
     id: "generic-web",
     name: "Generic Web Search",
     emoji: "🌐",

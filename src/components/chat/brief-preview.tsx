@@ -186,9 +186,9 @@ export function BriefPreview({
     <motion.div
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
-      className="bg-surface border border-line rounded-2xl overflow-hidden shadow-sm"
+      className="workspace-artifact"
     >
-      <div className="p-4 bg-primary-muted/30 border-b border-line flex items-center justify-between">
+      <div className="workspace-artifact-header flex items-center justify-between">
         <div className="flex items-center gap-2">
           <Icons.document className="w-5 h-5 text-primary" />
           <div>
@@ -201,7 +201,7 @@ export function BriefPreview({
         <button
           onClick={() => setRegenConfirm(true)}
           disabled={isRegenerating}
-          className="px-3 py-1.5 rounded-lg text-xs font-medium text-fg-secondary hover:bg-bg-secondary disabled:opacity-60 transition-colors flex items-center gap-1"
+          className="workspace-btn-ghost disabled:opacity-60"
         >
           {isRegenerating ? (
             <Icons.loading className="w-3 h-3 animate-spin" />
@@ -212,14 +212,12 @@ export function BriefPreview({
         </button>
       </div>
 
-      <div className="sticky top-0 z-10 px-4 py-2 bg-bg/80 backdrop-blur border-b border-line flex items-center gap-2">
+      <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-line bg-bg-secondary/70 px-4 py-2">
         <button
           onClick={handleCopy}
           className={cn(
-            "px-3 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center gap-1",
-            copyStatus === "copied"
-              ? "bg-success-muted text-success"
-              : "bg-bg-secondary hover:bg-primary-muted text-fg-secondary",
+            "workspace-btn-secondary",
+            copyStatus === "copied" && "border-success/30 bg-success-muted text-success",
           )}
         >
           <Icons.document className="w-3 h-3" />
@@ -227,21 +225,21 @@ export function BriefPreview({
         </button>
         <button
           onClick={handleDownloadMd}
-          className="px-3 py-1.5 rounded-lg text-xs font-medium bg-bg-secondary hover:bg-primary-muted text-fg-secondary transition-colors flex items-center gap-1"
+          className="workspace-btn-secondary"
         >
           <Icons.arrowRight className="w-3 h-3 -rotate-90" />
           Download .md
         </button>
         <button
           onClick={() => exportBriefAsPDF(brief, projectName)}
-          className="px-3 py-1.5 rounded-lg text-xs font-medium bg-bg-secondary hover:bg-primary-muted text-fg-secondary transition-colors flex items-center gap-1"
+          className="workspace-btn-secondary"
         >
           <Icons.document className="w-3 h-3" />
           Save as PDF
         </button>
       </div>
 
-      <div className="p-5 max-h-[600px] overflow-y-auto">
+      <div className="max-h-[600px] overflow-y-auto p-4">
         <SimpleMarkdown content={brief.markdown} />
       </div>
 
@@ -251,7 +249,7 @@ export function BriefPreview({
           onClick={() => setRegenConfirm(false)}
         >
           <div
-            className="bg-surface border border-line rounded-2xl p-6 max-w-sm shadow-xl"
+            className="workspace-dialog max-w-sm"
             onClick={(e) => e.stopPropagation()}
           >
             <h3 className="font-semibold text-fg mb-2">Regenerate brief?</h3>
@@ -262,13 +260,13 @@ export function BriefPreview({
             <div className="flex gap-2 justify-end">
               <button
                 onClick={() => setRegenConfirm(false)}
-                className="px-4 py-2 rounded-lg text-sm font-medium text-fg-secondary hover:bg-bg-secondary"
+                className="workspace-btn-ghost"
               >
                 Cancel
               </button>
               <button
                 onClick={confirmRegenerate}
-                className="px-4 py-2 rounded-lg text-sm font-medium bg-fg text-bg hover:bg-fg/90"
+                className="workspace-btn-primary"
               >
                 Regenerate
               </button>

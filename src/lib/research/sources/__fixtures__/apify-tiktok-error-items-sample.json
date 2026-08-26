@@ -1,0 +1,10 @@
+[
+  {
+    "errorCode": "PROFILE_PRIVATE",
+    "errorDescription": "Profile is private."
+  },
+  {
+    "errorCode": "SEARCH_QUERY_NOT_FOUND",
+    "errorDescription": "No videos found for the search query."
+  }
+]

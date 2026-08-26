@@ -10,6 +10,7 @@ const COST_PER_ITEM_USD: Record<SourceId, number> = {
   "apify-twitter": 0.003,
   "apify-youtube": 0.02,
   "apify-producthunt": 0.005,
+  "apify-tiktok": 0,
   "hn-algolia": 0,
   tavily: 0.0005,
 };
@@ -19,6 +20,7 @@ const BASE_DURATION_SEC: Record<SourceId, number> = {
   "apify-twitter": 30,
   "apify-youtube": 60,
   "apify-producthunt": 20,
+  "apify-tiktok": 240,
   "hn-algolia": 3,
   tavily: 5,
 };
@@ -45,6 +47,9 @@ export function estimateAgentCost(
   agent: PlannedAgent,
   mode: "quick" | "deep",
 ): AgentCostEstimate {
+  if (agent.sourceId === "apify-tiktok") {
+    return { agentId: agent.id, costUsd: 5, durationSec: 240 };
+  }
   const maxItems = maxItemsFor(agent, mode);
   const costPerItem = COST_PER_ITEM_USD[agent.sourceId] ?? 0.005;
   const baseDuration = BASE_DURATION_SEC[agent.sourceId] ?? 20;

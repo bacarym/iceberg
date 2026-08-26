@@ -1,18 +1,24 @@
 "use client";
 
 import { motion, AnimatePresence } from "framer-motion";
-import { useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { Icons } from "@/components/ui/icons";
-import { formatDate } from "@/lib/utils";
-import { 
-  generateMarkdown, 
-  copyToClipboard, 
-  exportAsMarkdown, 
+import {
+  generateMarkdown,
+  copyToClipboard,
+  exportAsMarkdown,
   exportAsPDF,
-  exportAsHTML 
+  exportAsText,
+  exportAsWord,
 } from "@/lib/export";
-import type { Document, DocumentSection, Phase } from "@/types";
+import { useProjectStore } from "@/store/project-store";
+import {
+  documentPreviewText,
+  parseDocumentText,
+  type DocumentDisplayBlock,
+} from "@/lib/format-document-content";
+import type { Document, DocumentContent, DocumentSection, Phase, TableData } from "@/types";
 
 interface DocumentPanelProps {
   document: Document;
@@ -27,46 +33,128 @@ const phaseConfig: Record<Phase, { icon: typeof Icons.ideation; label: string; e
   solution: { icon: Icons.solution, label: "Solution", emptyHint: "Your product spec is building here. Each level adds detail." },
 };
 
+const PHASE_ORDER: Phase[] = ["ideation", "research", "solution"];
+
+function sectionPreview(section: DocumentSection): string {
+  for (const item of section.content) {
+    if (item.type === "text" || item.type === "quote") {
+      return documentPreviewText(String(item.value), {
+        skipHeading: section.title,
+      });
+    }
+    if (item.type === "list" && Array.isArray(item.value)) {
+      return item.value.join(" ");
+    }
+    if (item.type === "metric") {
+      return String(item.value);
+    }
+  }
+  return "";
+}
+
+type MenuView = "closed" | "root" | "download";
+
 export function DocumentPanel({
-  document,
+  document: researchDoc,
   currentPhase,
   isCollapsed = false,
   onToggleCollapse,
 }: DocumentPanelProps) {
-  const [activeSection, setActiveSection] = useState<string | null>(null);
-  const [showExportMenu, setShowExportMenu] = useState(false);
+  const clearDocumentContent = useProjectStore((state) => state.clearDocumentContent);
+  const openDocumentSectionTitle = useProjectStore(
+    (state) => state.openDocumentSectionTitle,
+  );
+  const openDocumentSection = useProjectStore((state) => state.openDocumentSection);
+  const [menu, setMenu] = useState<MenuView>("closed");
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
+  const [openSectionId, setOpenSectionId] = useState<string | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const documentIdRef = useRef(researchDoc.id);
+
+  const hasContent = researchDoc.sections.some((section) => section.content.length > 0);
+  const filledSections = researchDoc.sections.filter((section) => section.content.length > 0);
+  const openSection =
+    filledSections.find((section) => section.id === openSectionId) ?? null;
+  const sectionsByPhase = PHASE_ORDER.map((phase) => ({
+    phase,
+    sections: filledSections
+      .filter((section) => section.phase === phase)
+      .sort((left, right) => left.order - right.order),
+  })).filter((group) => group.sections.length > 0);
+
+  useEffect(() => {
+    if (!openDocumentSectionTitle) return;
+    const match = researchDoc.sections.find(
+      (section) =>
+        section.title === openDocumentSectionTitle && section.content.length > 0,
+    );
+    if (match) setOpenSectionId(match.id);
+  }, [openDocumentSectionTitle, researchDoc.sections]);
+
+  useEffect(() => {
+    if (documentIdRef.current === researchDoc.id) return;
+    documentIdRef.current = researchDoc.id;
+    setOpenSectionId(null);
+  }, [researchDoc.id]);
+
+  const closeOpenDocument = () => {
+    setOpenSectionId(null);
+    openDocumentSection(null);
+  };
+
+  const openSectionById = (sectionId: string) => {
+    const section = filledSections.find((item) => item.id === sectionId);
+    setOpenSectionId(sectionId);
+    if (section) openDocumentSection(section.title);
+  };
 
   const showToast = (message: string, type: "success" | "error" = "success") => {
     setToast({ message, type });
     setTimeout(() => setToast(null), 3000);
   };
 
+  useEffect(() => {
+    if (menu === "closed") return;
+    const handlePointer = (event: MouseEvent) => {
+      if (!menuRef.current?.contains(event.target as Node)) {
+        setMenu("closed");
+      }
+    };
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenu("closed");
+    };
+    window.document.addEventListener("mousedown", handlePointer);
+    window.document.addEventListener("keydown", handleKey);
+    return () => {
+      window.document.removeEventListener("mousedown", handlePointer);
+      window.document.removeEventListener("keydown", handleKey);
+    };
+  }, [menu]);
+
   const handleCopy = async () => {
-    const markdown = generateMarkdown(document);
-    const success = await copyToClipboard(markdown);
-    if (success) {
-      showToast("Copied to clipboard!", "success");
-    } else {
-      showToast("Failed to copy", "error");
+    const success = await copyToClipboard(generateMarkdown(researchDoc));
+    showToast(success ? "Copied to clipboard" : "Failed to copy", success ? "success" : "error");
+    setMenu("closed");
+  };
+
+  const handleDownload = (format: "word" | "pdf" | "text" | "markdown") => {
+    if (format === "word") exportAsWord(researchDoc);
+    if (format === "pdf") exportAsPDF(researchDoc);
+    if (format === "text") exportAsText(researchDoc);
+    if (format === "markdown") exportAsMarkdown(researchDoc);
+    if (format !== "pdf") {
+      showToast("Download started", "success");
     }
+    setMenu("closed");
   };
 
-  const handleExportMarkdown = () => {
-    exportAsMarkdown(document);
-    showToast("Markdown file downloaded!", "success");
-    setShowExportMenu(false);
-  };
-
-  const handleExportPDF = () => {
-    exportAsPDF(document);
-    setShowExportMenu(false);
-  };
-
-  const handleExportHTML = () => {
-    exportAsHTML(document);
-    showToast("HTML file downloaded!", "success");
-    setShowExportMenu(false);
+  const handleConfirmDelete = () => {
+    closeOpenDocument();
+    clearDocumentContent();
+    setConfirmDelete(false);
+    setMenu("closed");
+    showToast("Document content cleared", "success");
   };
 
   if (isCollapsed) {
@@ -74,52 +162,44 @@ export function DocumentPanel({
       <motion.div
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
-        className="w-12 h-full border-l border-line bg-sidebar flex flex-col items-center py-4"
+        className="flex h-full w-12 flex-col items-center py-3"
       >
         <button
           onClick={onToggleCollapse}
-          className="p-2 rounded-lg hover:bg-bg-secondary text-fg-muted hover:text-fg transition-colors"
+          aria-label="Expand research document"
+          className="rounded p-1.5 text-fg hover:bg-bg-secondary"
         >
-          <Icons.panelOpen className="w-5 h-5" />
+          <Icons.panelOpen className="h-[18px] w-[18px]" />
         </button>
         <div className="mt-4">
-          <Icons.document className="w-5 h-5 text-fg-muted" />
+          <Icons.document className="h-5 w-5 text-fg-muted" />
         </div>
       </motion.div>
     );
   }
 
-  const sectionsByPhase = document.sections.reduce((acc, section) => {
-    if (!acc[section.phase]) acc[section.phase] = [];
-    acc[section.phase].push(section);
-    return acc;
-  }, {} as Record<Phase, DocumentSection[]>);
-
-  const hasContent = document.sections.some((s) => s.content.length > 0);
-
   return (
     <motion.div
-      initial={{ x: 20, opacity: 0 }}
+      initial={{ x: 12, opacity: 0 }}
       animate={{ x: 0, opacity: 1 }}
-      className="w-[380px] h-full border-l border-line bg-sidebar flex flex-col relative"
+      className="relative flex h-full w-full flex-col bg-transparent"
     >
-      {/* Toast notification */}
       <AnimatePresence>
         {toast && (
           <motion.div
-            initial={{ opacity: 0, y: -20 }}
+            initial={{ opacity: 0, y: -12 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -20 }}
+            exit={{ opacity: 0, y: -12 }}
             className={cn(
-              "absolute top-4 left-4 right-4 z-50 p-3 rounded-xl shadow-lg",
-              toast.type === "success" ? "bg-success text-white" : "bg-error text-white"
+              "absolute left-4 right-4 top-4 z-50 rounded-[8px] p-3 shadow-lg",
+              toast.type === "success" ? "bg-success text-white" : "bg-error text-white",
             )}
           >
             <div className="flex items-center gap-2">
               {toast.type === "success" ? (
-                <Icons.check className="w-4 h-4" />
+                <Icons.check className="h-4 w-4" />
               ) : (
-                <Icons.error className="w-4 h-4" />
+                <Icons.error className="h-4 w-4" />
               )}
               <span className="text-sm font-medium">{toast.message}</span>
             </div>
@@ -127,285 +207,361 @@ export function DocumentPanel({
         )}
       </AnimatePresence>
 
-      {/* Header */}
-      <div className="p-4 border-b border-line/50">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-xl bg-primary-muted flex items-center justify-center">
-              <Icons.document className="w-4 h-4 text-primary" />
+      {openSection ? (
+        <div className="workspace-document-card" data-testid="document-reader-card">
+          <div className="workspace-toolbar">
+            <div className="flex min-w-0 items-center gap-2">
+              <Icons.document className="h-4 w-4 shrink-0 text-fg" />
+              <h2 className="workspace-toolbar-title">{openSection.title}</h2>
             </div>
-            <div>
-              <h2 className="font-semibold text-fg text-lg tracking-tight">Research Doc</h2>
-              <p className="text-xs text-fg-muted">{formatDate(new Date(document.updatedAt))}</p>
+
+            <div className="flex shrink-0 items-center">
+              <button
+                type="button"
+                onClick={closeOpenDocument}
+                aria-label="Close document"
+                className="workspace-icon-button"
+              >
+                <Icons.close className="h-[18px] w-[18px]" />
+              </button>
+              <div className="relative" ref={menuRef}>
+                <button
+                  onClick={() => setMenu((current) => (current === "closed" ? "root" : "closed"))}
+                  aria-label="Document actions"
+                  aria-expanded={menu !== "closed"}
+                  aria-haspopup="menu"
+                  className="workspace-icon-button"
+                >
+                  <Icons.moreVertical className="h-[18px] w-[18px]" />
+                </button>
+
+                <AnimatePresence>
+                  {menu !== "closed" && (
+                    <motion.div
+                      role="menu"
+                      initial={{ opacity: 0, scale: 0.96, y: -4 }}
+                      animate={{ opacity: 1, scale: 1, y: 0 }}
+                      exit={{ opacity: 0, scale: 0.96, y: -4 }}
+                      className="workspace-document-menu"
+                    >
+                      {menu === "root" ? (
+                        <>
+                          <MenuItem
+                            icon={<Icons.copy className="h-4 w-4" />}
+                            label="Copy"
+                            disabled={!hasContent}
+                            onClick={() => void handleCopy()}
+                          />
+                          <MenuItem
+                            icon={<Icons.trash className="h-4 w-4" />}
+                            label="Delete"
+                            disabled={!hasContent}
+                            danger
+                            onClick={() => {
+                              setMenu("closed");
+                              setConfirmDelete(true);
+                            }}
+                          />
+                          <MenuItem
+                            icon={<Icons.download className="h-4 w-4" />}
+                            label="Download"
+                            disabled={!hasContent}
+                            trailing={<Icons.chevronRight className="h-3.5 w-3.5" />}
+                            onClick={() => setMenu("download")}
+                          />
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setMenu("root")}
+                            className="flex w-full items-center gap-2 px-3 py-2 text-xs text-fg-muted hover:bg-bg-secondary"
+                          >
+                            Back
+                          </button>
+                          <MenuItem label="Word" onClick={() => handleDownload("word")} />
+                          <MenuItem label="PDF" onClick={() => handleDownload("pdf")} />
+                          <MenuItem label="Text" onClick={() => handleDownload("text")} />
+                          <MenuItem label="Markdown" onClick={() => handleDownload("markdown")} />
+                        </>
+                      )}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
             </div>
           </div>
-          
-          <div className="flex items-center gap-1">
-            <div className="relative">
-              <button 
-                onClick={() => setShowExportMenu(!showExportMenu)}
-                className="p-2 rounded-lg hover:bg-bg-secondary text-fg-muted hover:text-fg transition-colors"
-              >
-                <Icons.download className="w-4 h-4" />
-              </button>
 
-              {/* Export dropdown menu */}
-              <AnimatePresence>
-                {showExportMenu && (
-                  <motion.div
-                    initial={{ opacity: 0, scale: 0.95, y: -5 }}
-                    animate={{ opacity: 1, scale: 1, y: 0 }}
-                    exit={{ opacity: 0, scale: 0.95, y: -5 }}
-                    className="absolute right-0 top-full mt-1 w-48 bg-surface border border-line rounded-xl shadow-lg overflow-hidden z-50"
-                  >
-                    <div className="p-1">
-                      <button
-                        onClick={handleExportMarkdown}
-                        className="w-full flex items-center gap-3 px-3 py-2 text-sm text-fg hover:bg-bg-secondary rounded-lg transition-colors"
-                      >
-                        <Icons.document className="w-4 h-4 text-fg-muted" />
-                        <span>Export as Markdown</span>
-                      </button>
-                      <button
-                        onClick={handleExportPDF}
-                        className="w-full flex items-center gap-3 px-3 py-2 text-sm text-fg hover:bg-bg-secondary rounded-lg transition-colors"
-                      >
-                        <Icons.download className="w-4 h-4 text-fg-muted" />
-                        <span>Export as PDF</span>
-                      </button>
-                      <button
-                        onClick={handleExportHTML}
-                        className="w-full flex items-center gap-3 px-3 py-2 text-sm text-fg hover:bg-bg-secondary rounded-lg transition-colors"
-                      >
-                        <Icons.globe className="w-4 h-4 text-fg-muted" />
-                        <span>Export as HTML</span>
-                      </button>
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
-
-            {onToggleCollapse && (
-              <button
-                onClick={onToggleCollapse}
-                className="p-2 rounded-lg hover:bg-bg-secondary text-fg-muted hover:text-fg transition-colors"
-              >
-                <Icons.panelClose className="w-4 h-4" />
-              </button>
-            )}
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <article className="workspace-document-column">
+              <h1 className="workspace-document-title">{openSection.title}</h1>
+              <div className="mt-8 space-y-3">
+                {openSection.content.map((item) => (
+                  <PaperBlock
+                    key={item.id}
+                    item={item}
+                    skipHeading={openSection.title}
+                  />
+                ))}
+              </div>
+            </article>
           </div>
         </div>
-      </div>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {!hasContent ? (
+            <EmptyDocument currentPhase={currentPhase} />
+          ) : (
+            <DocumentLibrary
+              groups={sectionsByPhase}
+              onOpen={openSectionById}
+            />
+          )}
+        </div>
+      )}
 
-      {/* Content */}
-      <div className="flex-1 overflow-y-auto">
-        {!hasContent ? (
-          <div className="flex flex-col items-center justify-center h-full p-8 text-center">
-            {(() => {
-              const config = phaseConfig[currentPhase];
-              const PhaseIcon = config.icon;
-              return (
-                <>
-                  <div className="w-14 h-14 rounded-2xl bg-bg-secondary flex items-center justify-center mb-4">
-                    <PhaseIcon className="w-7 h-7 text-fg-muted" />
-                  </div>
-                  <h3 className="font-semibold text-fg mb-1">{config.label}</h3>
-                  <p className="text-sm text-fg-muted max-w-[240px]">
-                    {config.emptyHint}
-                  </p>
-                </>
-              );
-            })()}
-          </div>
-        ) : (
-          <div className="p-4 space-y-1">
-            {(["ideation", "research", "solution"] as Phase[]).map((phase) => {
-              const sections = sectionsByPhase[phase] || [];
-              const isCurrentPhase = phase === currentPhase;
-              const hasSections = sections.some((s) => s.content.length > 0);
-              if (!hasSections && !isCurrentPhase) return null;
-
-              const config = phaseConfig[phase];
-              const PhaseIcon = config.icon;
-
-              return (
-                <div key={phase} className="border-b border-line/50 pb-3 mb-3 last:border-0 last:pb-0 last:mb-0">
-                  <div className="flex items-center gap-2 mb-2">
-                    <div className={cn(
-                      "w-6 h-6 rounded-lg flex items-center justify-center",
-                      isCurrentPhase ? "bg-primary text-primary-foreground" : "bg-bg-secondary text-fg-muted"
-                    )}>
-                      <PhaseIcon className="w-3.5 h-3.5" />
-                    </div>
-                    <span className={cn(
-                      "text-sm font-medium",
-                      isCurrentPhase ? "text-primary" : "text-fg"
-                    )}>
-                      {config.label}
-                    </span>
-                    {isCurrentPhase && (
-                      <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-primary-muted text-primary">
-                        Active
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="space-y-2 ml-8">
-                    {sections.map((section) => {
-                      const hasContent = section.content.length > 0;
-                      if (!hasContent) {
-                        return (
-                          <div key={section.id} className="py-1.5 px-2 text-xs text-fg-muted/60 truncate">
-                            {section.title}
-                          </div>
-                        );
-                      }
-                      return (
-                        <SectionCard
-                          key={section.id}
-                          section={section}
-                          phase={phase}
-                          isActive={activeSection === section.id}
-                          onClick={() => setActiveSection(activeSection === section.id ? null : section.id)}
-                        />
-                      );
-                    })}
-
-                    {sections.length === 0 && isCurrentPhase && (
-                      <p className="text-xs text-fg-muted italic py-1">
-                        {config.emptyHint}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
+      <AnimatePresence>
+        {confirmDelete && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-fg/10 backdrop-blur-sm"
+            onClick={() => setConfirmDelete(false)}
+          >
+            <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="clear-document-title"
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.96 }}
+              className="w-full max-w-sm rounded-2xl border border-line bg-surface p-6 shadow-xl"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <h3 id="clear-document-title" className="mb-2 font-semibold text-fg">
+                Delete document content?
+              </h3>
+              <p className="mb-4 text-sm text-fg-muted">
+                This clears the generated sections. The project and its titles stay in place.
+              </p>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(false)}
+                  className="workspace-btn-ghost"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmDelete}
+                  className="workspace-btn-danger"
+                >
+                  Delete
+                </button>
+              </div>
+            </motion.div>
           </div>
         )}
-      </div>
-
-      {/* Footer */}
-      <div className="p-3 border-t border-line/50">
-        <div className="flex gap-2">
-          <button 
-            onClick={handleCopy}
-            disabled={!hasContent}
-            className={cn(
-              "flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-medium transition-all border border-line",
-              hasContent 
-                ? "bg-bg-secondary text-fg hover:bg-bg-tertiary" 
-                : "bg-bg-secondary/50 text-fg-muted cursor-not-allowed"
-            )}
-          >
-            <Icons.copy className="w-3.5 h-3.5" />
-            Copy
-          </button>
-          <button 
-            onClick={handleExportPDF}
-            disabled={!hasContent}
-            className={cn(
-              "flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-medium transition-all",
-              hasContent 
-                ? "bg-fg text-bg hover:bg-fg/90" 
-                : "bg-fg/50 text-bg/70 cursor-not-allowed"
-            )}
-          >
-            <Icons.download className="w-3.5 h-3.5" />
-            Export
-          </button>
-        </div>
-      </div>
-
-      {/* Click outside to close export menu */}
-      {showExportMenu && (
-        <div 
-          className="fixed inset-0 z-40" 
-          onClick={() => setShowExportMenu(false)}
-        />
-      )}
+      </AnimatePresence>
     </motion.div>
   );
 }
 
-function SectionCard({
-  section,
-  phase,
-  isActive,
+function MenuItem({
+  label,
   onClick,
+  icon,
+  trailing,
+  danger = false,
+  disabled = false,
 }: {
-  section: DocumentSection;
-  phase: Phase;
-  isActive: boolean;
+  label: string;
   onClick: () => void;
+  icon?: ReactNode;
+  trailing?: ReactNode;
+  danger?: boolean;
+  disabled?: boolean;
 }) {
-  const badge = phaseConfig[phase];
   return (
-    <motion.div
-      layout
-      data-section={section.title}
-      className={cn(
-        "rounded-xl border transition-all duration-200 cursor-pointer overflow-hidden",
-        isActive ? "border-primary bg-surface" : "border-line bg-surface hover:border-line-hover"
-      )}
+    <button
+      type="button"
+      role="menuitem"
+      disabled={disabled}
       onClick={onClick}
+      className={cn(
+        "flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm transition-colors",
+        danger
+          ? "workspace-menu-item-danger"
+          : "text-fg hover:bg-bg-secondary",
+        disabled && "cursor-not-allowed opacity-40",
+      )}
     >
-      <div className="p-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <h4 className="text-base font-semibold text-fg truncate">{section.title}</h4>
-            <span className="shrink-0 text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-bg-secondary text-fg-muted">
-              {badge.label}
-            </span>
-          </div>
-          <motion.div animate={{ rotate: isActive ? 180 : 0 }} transition={{ duration: 0.2 }} className="shrink-0">
-            <Icons.chevronDown className="w-4 h-4 text-fg-muted" />
-          </motion.div>
-        </div>
+      {icon}
+      <span className="flex-1">{label}</span>
+      {trailing}
+    </button>
+  );
+}
 
-        {!isActive && section.content.length > 0 && (
-          <p className="text-xs text-fg-muted mt-1 line-clamp-2">
-            {typeof section.content[0].value === "string"
-              ? section.content[0].value
-              : Array.isArray(section.content[0].value)
-              ? section.content[0].value[0]
-              : ""}
-          </p>
-        )}
-      </div>
-
-      <AnimatePresence>
-        {isActive && (
-          <motion.div
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: "auto", opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.2 }}
-            className="overflow-hidden"
-          >
-            <div className="px-3 pb-3 pt-1 border-t border-line space-y-2">
-              {section.content.map((item) => (
-                <div key={item.id}>
-                  {item.label && <p className="text-xs font-medium text-fg-muted mb-1">{item.label}</p>}
-                  {item.type === "text" && (
-                    <p className="text-sm text-fg-secondary whitespace-pre-wrap">{item.value as string}</p>
-                  )}
-                  {item.type === "list" && Array.isArray(item.value) && (
-                    <ul className="space-y-1">
-                      {item.value.map((v, i) => (
-                        <li key={i} className="flex items-start gap-2 text-sm text-fg-secondary">
-                          <span className="text-primary mt-0.5">•</span>
-                          <span>{v}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
+function DocumentLibrary({
+  groups,
+  onOpen,
+}: {
+  groups: { phase: Phase; sections: DocumentSection[] }[];
+  onOpen: (sectionId: string) => void;
+}) {
+  return (
+    <div className="workspace-doc-library">
+      {groups.map(({ phase, sections }) => {
+        const config = phaseConfig[phase];
+        return (
+          <section key={phase} className="workspace-doc-stage">
+            <h3 className="workspace-doc-stage-label">{config.label}</h3>
+            <div className="workspace-doc-grid">
+              {sections.map((section) => (
+                <button
+                  key={section.id}
+                  type="button"
+                  aria-label={section.title}
+                  onClick={() => onOpen(section.id)}
+                  className="workspace-doc-card"
+                >
+                  <span className="workspace-doc-card-preview">
+                    {sectionPreview(section)}
+                  </span>
+                  <span className="workspace-doc-card-title">{section.title}</span>
+                </button>
               ))}
             </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </motion.div>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+function EmptyDocument({ currentPhase }: { currentPhase: Phase }) {
+  const config = phaseConfig[currentPhase];
+  const PhaseIcon = config.icon;
+  return (
+    <div className="flex h-full flex-col items-center justify-center p-8 text-center">
+      <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-bg-secondary">
+        <PhaseIcon className="h-7 w-7 text-fg-muted" />
+      </div>
+      <h3 className="mb-1 font-semibold text-fg">{config.label}</h3>
+      <p className="max-w-[240px] text-sm text-fg-muted">{config.emptyHint}</p>
+    </div>
+  );
+}
+
+function PaperBlock({
+  item,
+  skipHeading,
+}: {
+  item: DocumentContent;
+  skipHeading?: string;
+}) {
+  return (
+    <div>
+      {item.label && (
+        <p className="workspace-document-label">{item.label}</p>
+      )}
+      {item.type === "text" && (
+        <DocumentProse
+          text={item.value as string}
+          skipHeading={skipHeading}
+        />
+      )}
+      {item.type === "quote" && (
+        <blockquote className="workspace-document-quote">
+          {documentPreviewText(String(item.value), { skipHeading })}
+        </blockquote>
+      )}
+      {item.type === "metric" && (
+        <p className="workspace-document-body font-medium">{String(item.value)}</p>
+      )}
+      {item.type === "list" && Array.isArray(item.value) && (
+        <DocumentList items={item.value} />
+      )}
+      {item.type === "table" && (
+        <PaperTable table={item.value as TableData} />
+      )}
+    </div>
+  );
+}
+
+function DocumentProse({
+  text,
+  skipHeading,
+}: {
+  text: string;
+  skipHeading?: string;
+}) {
+  const blocks = parseDocumentText(text, { skipHeading });
+  if (blocks.length === 0) return null;
+  return (
+    <div className="workspace-document-prose">
+      {blocks.map((block, index) => (
+        <DocumentBlockView key={`${block.type}-${index}`} block={block} />
+      ))}
+    </div>
+  );
+}
+
+function DocumentBlockView({ block }: { block: DocumentDisplayBlock }) {
+  if (block.type === "heading") {
+    return <h2 className="workspace-document-heading">{block.text}</h2>;
+  }
+  if (block.type === "label") {
+    return <p className="workspace-document-label">{block.text}</p>;
+  }
+  if (block.type === "quote") {
+    return <blockquote className="workspace-document-quote">{block.text}</blockquote>;
+  }
+  if (block.type === "list") {
+    return <DocumentList items={block.items} />;
+  }
+  return <p className="workspace-document-body">{block.text}</p>;
+}
+
+function DocumentList({ items }: { items: string[] }) {
+  return (
+    <ul className="space-y-1">
+      {items.map((value, index) => (
+        <li key={index} className="workspace-document-body flex items-start gap-2">
+          <span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-fg" />
+          <span>{value}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function PaperTable({ table }: { table: TableData }) {
+  if (!table.headers || !table.rows) return null;
+  return (
+    <div className="overflow-x-auto rounded-lg border border-line">
+      <table className="workspace-document-body w-full text-left">
+        <thead className="bg-bg-secondary text-fg">
+          <tr>
+            {table.headers.map((header) => (
+              <th key={header} className="px-3 py-2 font-medium">
+                {header}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {table.rows.map((row, rowIndex) => (
+            <tr key={rowIndex} className="border-t border-line">
+              {row.map((cell, cellIndex) => (
+                <td key={cellIndex} className="px-3 py-2 text-fg-secondary">
+                  {cell}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }

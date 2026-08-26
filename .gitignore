@@ -12,6 +12,7 @@
 
 # testing
 /coverage
+/qa-reports/
 
 # next.js
 /.next/
@@ -32,6 +33,7 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
 
 # vercel
 .vercel
@@ -42,6 +44,9 @@ next-env.d.ts
 
 # research v2 — server-side run storage
 /.runs/
+
+# local project exports (personal research — do not publish)
+/data/
 
 # claude code workflow markers (local-only)
 .claude/

@@ -3,9 +3,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ResearchRun, SourceItem } from "@/types";
-import { configureRunStore, readRun } from "./run-store";
+import { configureRunStore, readRun, writeRun } from "./run-store";
 import { runPlan, runSingleAgent, finalizeRunState } from "./orchestrator";
 import { resetRegistry, registerSource } from "./sources";
+import { createCatalogTikTokQueryPlan } from "./tiktok-query-plan";
 
 function makeRun(): ResearchRun {
   return {
@@ -76,6 +77,65 @@ describe("orchestrator.runPlan", () => {
     expect(persisted?.agents[0].status).toBe("done");
     expect(persisted?.agents[0].result?.analysis?.intensity).toBe(6);
     expect(persisted?.report?.title).toBe("Ledger");
+    expect(persisted?.modelId).toBe("gpt-5.6-luna");
+    rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it("rejects an explicit invalid run model before source execution", async () => {
+    const fetchSource = vi.fn().mockResolvedValue({
+      items: [],
+      costUsd: 0,
+      durationMs: 1,
+      warnings: [],
+    });
+    registerSource({
+      id: "apify-reddit",
+      displayName: "mock-reddit",
+      estimateCost: () => 0,
+      fetch: fetchSource,
+    });
+    const invalidRun = makeRun();
+    (invalidRun as { modelId?: unknown }).modelId = null;
+
+    await expect(
+      runPlan(invalidRun, {
+        analyzeAgent: vi.fn(),
+        synthesize: vi.fn(),
+      }),
+    ).rejects.toThrow("Unsupported app model");
+
+    expect(fetchSource).not.toHaveBeenCalled();
+    rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it("rejects unknown source ids without Tavily fallback", async () => {
+    const tavilyFetch = vi.fn().mockResolvedValue({
+      items: [],
+      costUsd: 0,
+      durationMs: 1,
+      warnings: [],
+    });
+    registerSource({
+      id: "tavily",
+      displayName: "mock-tavily",
+      estimateCost: () => 0,
+      fetch: tavilyFetch,
+    });
+    const invalidRun = makeRun();
+    (
+      invalidRun.agents[0] as unknown as {
+        sourceId: string;
+      }
+    ).sourceId = "unknown-source";
+
+    await expect(
+      runPlan(invalidRun, {
+        analyzeAgent: vi.fn(),
+        synthesize: vi.fn(),
+      }),
+    ).rejects.toThrow("Unsupported research source");
+
+    expect(tavilyFetch).not.toHaveBeenCalled();
     rmSync(tmp, { recursive: true, force: true });
   });
 
@@ -246,6 +306,189 @@ describe("orchestrator.runPlan", () => {
 
     // Tavily itself should be called exactly once — no fallback loop
     expect(tavilyCalls).toBe(1);
+    rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it("passes the TikTok query plan and persists deterministic signal facts", async () => {
+    const fetchTikTok = vi.fn().mockResolvedValue({
+      items: [
+        {
+          title: "TikTok signal",
+          url: "https://www.tiktok.com/@creator/video/1",
+          content: "signal",
+          domain: "tiktok.com",
+          sourceId: "apify-tiktok",
+        },
+      ],
+      costUsd: 0.2,
+      durationMs: 10,
+      warnings: [],
+      tiktokSignalFacts: {
+        nativeMetricsAvailable: true,
+        partial: false,
+        videosObserved: 3,
+        independentCreators: 3,
+        commentsObserved: 10,
+        observed: ["Three creators repeated the signal."],
+        strongestVideoUrls: ["https://www.tiktok.com/@creator/video/1"],
+        evidenceLevel: "emerging",
+      },
+    });
+    registerSource({
+      id: "apify-tiktok",
+      displayName: "mock-tiktok",
+      estimateCost: () => 5,
+      fetch: fetchTikTok,
+    });
+    const base = makeRun();
+    const tiktokPlan = createCatalogTikTokQueryPlan("budgeting apps");
+    const run: ResearchRun = {
+      ...base,
+      agents: [
+        {
+          ...base.agents[0],
+          sourceId: "apify-tiktok",
+          agentDefId: "tiktok-signal-intelligence",
+          tiktokQueryPlan: tiktokPlan,
+        },
+      ],
+    };
+
+    await runPlan(run, {
+      analyzeAgent: vi.fn().mockResolvedValue(undefined),
+      synthesize: vi.fn().mockResolvedValue({
+        report: "r",
+        title: "t",
+        agents: [],
+        insights: [],
+        topProblems: [],
+        stats: { totalSources: 1, totalTimeMs: 10, agentCount: 1 },
+        completedAt: new Date(),
+      }),
+    });
+
+    expect(fetchTikTok).toHaveBeenCalledWith(
+      expect.objectContaining({ tiktokQueryPlan: tiktokPlan }),
+    );
+    const persisted = await readRun("run_test");
+    expect(persisted?.agents[0].result?.tiktokSignalFacts?.evidenceLevel).toBe(
+      "emerging",
+    );
+    rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it("marks native TikTok metrics unavailable when Tavily replaces an empty source", async () => {
+    registerSource({
+      id: "apify-tiktok",
+      displayName: "empty-tiktok",
+      estimateCost: () => 5,
+      fetch: vi.fn().mockResolvedValue({
+        items: [],
+        costUsd: 0.1,
+        durationMs: 10,
+        warnings: [],
+      }),
+    });
+    registerSource({
+      id: "tavily",
+      displayName: "tiktok-web-fallback",
+      estimateCost: () => 0.01,
+      fetch: vi.fn().mockResolvedValue({
+        items: [
+          {
+            title: "TikTok page",
+            url: "https://www.tiktok.com/@creator/video/1",
+            content: "web result",
+            domain: "tiktok.com",
+            sourceId: "tavily",
+          },
+        ],
+        costUsd: 0.01,
+        durationMs: 10,
+        warnings: [],
+      }),
+    });
+    const base = makeRun();
+    const run: ResearchRun = {
+      ...base,
+      agents: [
+        {
+          ...base.agents[0],
+          sourceId: "apify-tiktok",
+          agentDefId: "tiktok-signal-intelligence",
+          tiktokQueryPlan: createCatalogTikTokQueryPlan("budgeting apps"),
+        },
+      ],
+    };
+
+    await runPlan(run, {
+      analyzeAgent: vi.fn().mockResolvedValue(undefined),
+      synthesize: vi.fn().mockResolvedValue({
+        report: "r",
+        title: "t",
+        agents: [],
+        insights: [],
+        topProblems: [],
+        stats: { totalSources: 1, totalTimeMs: 10, agentCount: 1 },
+        completedAt: new Date(),
+      }),
+    });
+
+    const persisted = await readRun("run_test");
+    expect(persisted?.agents[0].result?.fallbackUsed).toBe("tavily");
+    expect(persisted?.agents[0].result?.costEstimateUsd).toBeCloseTo(0.11);
+    expect(
+      persisted?.agents[0].result?.tiktokSignalFacts?.nativeMetricsAvailable,
+    ).toBe(false);
+    rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it("preserves cancelled status and skips synthesis when active work aborts", async () => {
+    const fetchStarted = vi.fn();
+    registerSource({
+      id: "apify-reddit",
+      displayName: "abortable-source",
+      estimateCost: () => 0,
+      fetch: ({ signal }) =>
+        new Promise((_, reject) => {
+          fetchStarted();
+          signal?.addEventListener(
+            "abort",
+            () =>
+              reject(
+                Object.assign(new Error("source aborted"), {
+                  costUsd: 1.5,
+                  warnings: ["Recent TikTok pass may have incurred charges."],
+                }),
+              ),
+            { once: true },
+          );
+        }),
+    });
+    const controller = new AbortController();
+    const currentRun = makeRun();
+    const synthesize = vi.fn();
+    const promise = runPlan(
+      currentRun,
+      {
+        analyzeAgent: vi.fn(),
+        synthesize,
+      },
+      controller.signal,
+    );
+    await vi.waitFor(() => expect(fetchStarted).toHaveBeenCalled());
+
+    currentRun.status = "cancelled";
+    currentRun.cancelledAt = new Date().toISOString();
+    await writeRun(currentRun);
+    controller.abort();
+    await promise;
+
+    expect(currentRun.status).toBe("cancelled");
+    expect(synthesize).not.toHaveBeenCalled();
+    const persisted = await readRun(currentRun.id);
+    expect(persisted?.agents[0].result?.costEstimateUsd).toBe(1.5);
+    expect(persisted?.actualCostUsd).toBe(1.5);
     rmSync(tmp, { recursive: true, force: true });
   });
 });
@@ -439,6 +682,81 @@ describe("orchestrator.finalizeRunState", () => {
     expect(run.status).toBe("partial");
     expect(synth).toHaveBeenCalledOnce();
     expect(run.report?.title).toBe("partial");
+    rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it("persists synthesis failure as failed and removes a stale report", async () => {
+    const run: ResearchRun = {
+      id: "run_synthesis_failed",
+      projectId: "p",
+      topic: "T",
+      mode: "quick",
+      status: "running",
+      agents: [doneAgent("a")],
+      estimatedCostUsd: 0.1,
+      createdAt: new Date().toISOString(),
+      report: {
+        report: "# Old",
+        title: "Old",
+        agents: [],
+        insights: [],
+        topProblems: [],
+        stats: { totalSources: 1, totalTimeMs: 1, agentCount: 1 },
+        completedAt: new Date(),
+      },
+    };
+
+    await finalizeRunState(run, {
+      analyzeAgent: vi.fn(),
+      synthesize: vi.fn().mockRejectedValue(new Error("provider unavailable")),
+    });
+
+    const persisted = await readRun(run.id);
+    expect(run.status).toBe("failed");
+    expect(run.report).toBeUndefined();
+    expect(run.error).toBe("synthesis failed: provider unavailable");
+    expect(run.completedAt).toBeDefined();
+    expect(persisted).toMatchObject({
+      status: "failed",
+      error: "synthesis failed: provider unavailable",
+    });
+    expect(persisted?.report).toBeUndefined();
+    rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it("clears stale synthesis errors after a successful recovery", async () => {
+    const run: ResearchRun = {
+      id: "run_synthesis_recovered",
+      projectId: "p",
+      topic: "T",
+      mode: "quick",
+      status: "running",
+      agents: [doneAgent("a")],
+      estimatedCostUsd: 0.1,
+      createdAt: new Date().toISOString(),
+      error: "synthesis failed: old failure",
+    };
+    const freshReport = {
+      report: "# Fresh",
+      title: "Fresh",
+      agents: [],
+      insights: [],
+      topProblems: [],
+      stats: { totalSources: 1, totalTimeMs: 1, agentCount: 1 },
+      completedAt: new Date(),
+    };
+
+    await finalizeRunState(run, {
+      analyzeAgent: vi.fn(),
+      synthesize: vi.fn().mockResolvedValue(freshReport),
+    });
+
+    const persisted = await readRun(run.id);
+    expect(run.status).toBe("done");
+    expect(run.error).toBeUndefined();
+    expect(run.report?.title).toBe("Fresh");
+    expect(persisted?.error).toBeUndefined();
+    expect(persisted?.report?.title).toBe("Fresh");
     rmSync(tmp, { recursive: true, force: true });
   });
 

@@ -12,8 +12,11 @@ import {
   AlertCircle,
   FileText,
   Download,
+  Upload,
   Copy,
   MoreHorizontal,
+  MoreVertical,
+  Trash2,
   Plus,
   Settings,
   User,
@@ -40,6 +43,7 @@ import {
   Menu,
   PanelRightClose,
   PanelRightOpen,
+  Paperclip,
 } from "lucide-react";
 
 export const Icons = {
@@ -50,9 +54,13 @@ export const Icons = {
   
   // Actions
   send: Send,
+  paperclip: Paperclip,
   download: Download,
+  upload: Upload,
   copy: Copy,
   more: MoreHorizontal,
+  moreVertical: MoreVertical,
+  trash: Trash2,
   plus: Plus,
   settings: Settings,
   logout: LogOut,

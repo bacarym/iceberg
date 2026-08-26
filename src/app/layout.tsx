@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
-import { Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google";
+import { Rubik, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 
-const plusJakarta = Plus_Jakarta_Sans({
+const rubik = Rubik({
   subsets: ["latin"],
-  variable: "--font-sans",
+  variable: "--font-rubik",
   display: "swap",
 });
 
@@ -26,8 +26,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${plusJakarta.variable} ${jetbrainsMono.variable}`}>
-      <body className="min-h-screen bg-bg antialiased">
+    <html lang="en" className={`${rubik.variable} ${jetbrainsMono.variable}`}>
+      <body className={`${rubik.className} min-h-screen bg-bg antialiased`}>
         <div className="noise-overlay" aria-hidden="true" />
         {children}
       </body>
