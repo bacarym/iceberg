@@ -360,7 +360,7 @@ export function ChatPanel({
       const images = await loadRecentImagesForApi(p.messages);
       if (!requestIsCurrent()) return;
       const context = revision
-        ? `${fc}\n\nCURRENT THEMED PLAN:\n${formatPlanForRevision(revision.previous)}\n\nRevise this plan according to the user request. Keep themed sub-agents.\nUSER REQUEST: ${revision.instruction}`
+        ? `${fc}\n\nPREVIOUS UNEXECUTED PLAN (not evidence or user-selected sectors):\n${formatPlanForRevision(revision.previous)}\n\nRevise the collection methods according to the user request. Discard any unsupported sectors or ideas from this draft.\nUSER REQUEST: ${revision.instruction}`
         : fc;
       const res = await fetch("/api/research/plan", {
         method: "POST",
@@ -387,7 +387,7 @@ export function ChatPanel({
       setPlanPhase("editor");
       useProjectStore.getState().addMessage(
         "assistant",
-        announceThemedPlan(themesFromAgents(data.run.agents)),
+        announceThemedPlan(themesFromAgents(data.run.agents), french),
         { type: "research-plan" },
       );
     } catch (err) {
@@ -687,6 +687,7 @@ export function ChatPanel({
                 </button>
                 <ResearchPlanEditor
                   run={draftRun}
+                  french={french}
                   onRunChange={setDraftRun}
                   onStart={startRun}
                   onCancel={() => {

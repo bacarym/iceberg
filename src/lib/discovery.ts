@@ -84,6 +84,7 @@ Treat objective, expected output, market, audience, timeframe, complexity and ex
 Carry forward all established constraints and follow the latest corrections, even when they change the original topic.
 Respond to actual questions, critiques or requests to brainstorm naturally, without forcing a research transition.
 Do not fabricate market evidence, sources, results or claim to have searched: no collection takes place in this conversation.
+When the user requests research-backed app ideas, ideas are the deliverable AFTER collection, not a preview to invent during framing. For open exploration, do not suggest or silently add sectors, app categories, audiences or problems that the user did not choose. Frame the constraints, then choose sources and collection methods. Prior assistant suggestions are not evidence or user choices. Carry only user-established scope into discovery.brief.
 
 ## STRUCTURED DISCOVERY STATE
 Return JSON matching the given schema. message is the natural reply shown to the user.

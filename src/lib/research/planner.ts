@@ -141,8 +141,7 @@ function isSemanticallyValidPlan(
   );
   let tiktokAgentCount = 0;
 
-  const minimumThemes = isTikTokOnlySelection(allowedSources) ? 1 : 2;
-  if (value.themes.length < minimumThemes || value.themes.length > 5) return false;
+  if (value.themes.length < 1 || value.themes.length > 5) return false;
 
   for (const theme of value.themes) {
     if (!theme.id.trim() || !theme.title.trim() || themeIds.has(theme.id)) {
@@ -184,7 +183,7 @@ function buildPlanResponseSchema(
     properties: {
       themes: {
         type: "array",
-        minItems: isTikTokOnlySelection(allowedSources) ? 1 : 2,
+        minItems: 1,
         maxItems: 5,
         items: {
           type: "object",
@@ -263,7 +262,7 @@ function makeId(prefix: string): string {
 function buildPrompt(params: GeneratePlanParams): string {
   const themeCount = isTikTokOnlySelection(params.allowedSources)
     ? "1"
-    : params.mode === "quick" ? "2-3" : "3-5";
+    : params.mode === "quick" ? "1-3" : "1-5";
   const availableAgents = availableAgentsFor(params.mode, params.allowedSources);
   const catalogSummary = availableAgents.map(
     (a) =>
@@ -275,21 +274,33 @@ function buildPrompt(params: GeneratePlanParams): string {
       )
     : null;
 
-  return `You are a research strategist. Propose themed sub-agents. Themes come first. Each theme then picks 1-3 catalog sources and adapts the query to that theme.
+  return `You are a research strategist preparing a collection plan BEFORE research. No results have been collected. Plan how to discover evidence, not which opportunities to recommend.
 
 TOPIC: "${params.topic}"
 CONTEXT: "${params.context ?? "none"}"
-MODE: ${params.mode} (return ${themeCount} themes)
+MODE: ${params.mode} (return ${themeCount} collection groups, using the "themes" JSON field)
+TODAY: ${new Date().toISOString().slice(0, 10)}
 ${params.allowedSources ? `SELECTED SOURCES: ${params.allowedSources.join(", ")}` : ""}
+
+EVIDENCE FIRST:
+- Determine the scope from what the USER actually requested. If they want to discover emerging problems or app ideas across sectors, keep the search cross-sector. A clear open request does not need an invented niche.
+- Group the initial searches by evidence or method: expressed frustrations, requests for solutions, manual workarounds, recent user reviews, visible competing offers, emerging discussions. Choose the useful methods, not a fixed checklist.
+- Do NOT invent sectors, audiences, problems, products, brands, categories or app ideas to fill the plan. This applies to titles, focus AND search queries. Renaming a sector-based search as a "signal" does not make it exploratory.
+- If the USER supplied a specific domain, product or problem, preserve it as the scope to investigate, never as a validated finding. Do not infer extra niches from it.
+- Earlier assistant suggestions and previous draft themes are NOT evidence or user-selected sectors. When revising a premature plan, discard these assumptions rather than polishing their labels.
+- Queries for open exploration must seek native expressions of needs across domains (requests for a tool, repeated frustrations, manual workarounds), not search for generic lists of startup ideas. Use the market's language and native platform syntax. Seek recent material when emergence is requested; a search result alone does not prove a trend.
+- For an unscoped App Store or Meta Ads search, use a broad literal term from the request (e.g. "app"), without inventing an app category or brand. State in focus that this is a limited initial sample; relevant apps or advertisers discovered in results can guide later targeted research. Do not call that sample a market-wide scan or proof of low saturation.
+- The requested number of final ideas is NOT a number of themes to preselect. Opportunities may be derived only AFTER collection, supported by actual results. If evidence is insufficient, the later analysis must explain the gap.
+- Write titles and focus in the user's language. Search queries follow the market's language.
 
 AVAILABLE AGENTS:
 ${catalogSummary}
 
 Rules:
-- Each theme has a short title, a one-line focus, and 1-3 sources from the catalog.
+- Each collection group has a short methodological title, a one-line collection purpose, and 1-3 sources from the catalog.
 - Use only available agents. Represent every selected source at least once across the plan; choose relevant methods without forcing every catalog method.
-- Use the latest clarified objective and corrections in CONTEXT to shape the themes, geography, audience, constraints, and requested deliverable. An open exploration can cover multiple opportunities without narrowing to one product.
-- Adapt every query to the theme, not a generic dump of the catalog.
+- Use the latest USER corrections in CONTEXT for geography, audience, constraints and deliverable. Preserve an intentionally open scope.
+- Adapt every query to its collection method and the user's scope. Queries must search for evidence, not confirm a made-up opportunity.
 - For App Store and Meta Ads, query must be a concise searchable phrase (1-8 words, at most 160 characters), such as an app category, problem keyword or brand. Put research instructions in focus, never in query. Use the market's language.
 - When a specific app website is supplied, prefer its domain for Meta Ads to avoid homonyms; never invent a website. Domain queries and quoted phrases use exact-phrase search.
 - For App Store and Meta Ads, country MUST be an uppercase ISO 3166-1 alpha-2 code from the latest brief (France = FR, United States = US, United Kingdom = GB). Use US only if no country is specified. For multi-country research, create separate agents per country. For other sources, country must be null.
@@ -302,9 +313,9 @@ Return STRICT JSON only, no prose, no markdown fences:
 {
   "themes": [
     {
-      "id": "ghosting",
-      "title": "Ghosting and sudden endings",
-      "focus": "Where people describe being cut off without explanation",
+      "id": "expressed-needs",
+      "title": "Expressed needs",
+      "focus": "Collect first-hand requests for help within the user's scope",
       "sources": [
         {
           "agentDefId": "${availableAgents[0].id}",

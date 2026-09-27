@@ -115,9 +115,11 @@ export function applyMaxItemsToRun(
   };
 }
 
-export function announceThemedPlan(themes: ThemeAgentCard[]): string {
+export function announceThemedPlan(themes: ThemeAgentCard[], french = false): string {
   const titles = themes.map((theme) => theme.title).join(", ");
-  return `Here are the sub-agents I would launch: ${titles}. You can change how many results each source collects, refuse, or reply in chat to modify them.`;
+  return french
+    ? `Voici les recherches prévues : ${titles}. Aucune collecte n’a encore eu lieu. Les pistes d’apps viendront des résultats. Tu peux ajuster les quantités ou modifier le plan dans le chat avant de lancer.`
+    : `Planned searches: ${titles}. No evidence has been collected yet. App opportunities will come from the results. You can adjust result limits or revise the plan in chat before launching.`;
 }
 
 export function formatPlanForRevision(run: ResearchRun): string {

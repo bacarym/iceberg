@@ -46,6 +46,18 @@ function makeRun(): ResearchRun {
 }
 
 describe("<ResearchPlanEditor> themed board", () => {
+  it("shows the planned queries and says collection has not started", () => {
+    const onStart = vi.fn();
+    const onRegeneratePlan = vi.fn();
+    render(<ResearchPlanEditor run={makeRun()} french onRunChange={vi.fn()} onStart={onStart} onCancel={vi.fn()} onRegeneratePlan={onRegeneratePlan} />);
+    expect(screen.getByText(/Aucune recherche n’a encore été lancée/)).toBeTruthy();
+    fireEvent.click(screen.getByText("Voir les recherches prévues"));
+    expect(screen.getByText("ghosted")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Repréparer le plan" }));
+    expect(onRegeneratePlan).toHaveBeenCalledWith("deep");
+    expect(onStart).not.toHaveBeenCalled();
+  });
+
   it("groups sources under theme titles and launches the draft", () => {
     const onStart = vi.fn();
     const onCancel = vi.fn();

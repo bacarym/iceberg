@@ -84,6 +84,17 @@ describe("planner", () => {
     };
   }
 
+  it("accepts one useful collection method without forcing invented extra themes", async () => {
+    mockOpenAiResponse(JSON.stringify({ themes: [webTheme("signals", "Signaux émergents")] }));
+    const run = await generatePlan({
+      projectId: "p1", topic: "Cherche des besoins émergents pour au moins cinq apps simples aux US",
+      mode: "quick", allowedSources: ["tavily"], modelId: "gpt-5.6-luna",
+    });
+    expect(run.agents).toHaveLength(1);
+    expect(run.agents[0].result).toBeUndefined();
+    expect(run.status).toBe("draft");
+  });
+
   it.each([undefined, true])("restricts planner methods to selected sources and persists fallback %s", async (allowWebFallback) => {
     const first = appTheme();
     const second = { ...appTheme(), id: "hn-second", title: "Second app theme" };

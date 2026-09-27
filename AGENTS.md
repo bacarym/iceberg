@@ -1,7 +1,7 @@
 # Agent Handoff — Iceberg
 
 > **Entry point for any AI agent resuming work on this repo.** Read this first.
-> Last updated: 2026-09-27 (App Store / Meta Ads research added locally; browser verification remains blocked).
+> Last updated: 2026-09-27 (evidence-first planning corrected locally; browser verification remains blocked).
 
 ---
 
@@ -18,6 +18,24 @@ No auth, no backend — single-user / small-team localStorage-based.
 ---
 
 ## Latest local work (2026-09-27)
+
+Planning now starts with evidence-collection methods, not invented opportunity
+sectors. Open requests must stay cross-sector in titles, queries and focus;
+user-specified topics remain valid scopes. Earlier assistant suggestions/draft
+themes are not evidence. The requested number of final ideas is not a quota of
+themes to invent. One useful collection group is now allowed. Discovery framing
+and final synthesis reinforce this sequence.
+
+The plan editor exposes planned queries, explains that no collection has started,
+and offers a regeneration button. An already-open draft needs regeneration to
+use the new instructions. Three real Luna planning cases passed (original US
+request, revision of premature sectors, user-specified sector). See
+`docs/qa/2026-09-27-evidence-first-plan.md` for evidence and verification limits.
+Final suite: 837 passing tests with `--maxWorkers=1 --testTimeout=30000`
+(the host was overloaded), plus successful TypeScript, changed-file lint and
+production build. Browser verification is still blocked; no remote publication.
+
+### App Store and Meta Ads sources
 
 Branch `feat/app-store-meta-research` replaces Hacker News and Product Hunt with
 App Store listings/reviews and Meta Ads offers (10 catalog methods, 7 active
