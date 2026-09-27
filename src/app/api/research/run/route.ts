@@ -23,6 +23,7 @@ import {
 import { isValidTikTokQueryPlan } from "@/lib/research/tiktok-query-plan";
 import {
   getPlannedAgentValidationError,
+  getAgentSourceSelectionError,
   getResearchRunValidationError,
   isNonEmptyString,
   isRecord,
@@ -49,6 +50,8 @@ function validateRunAgents(run: ResearchRun): string | null {
   const agentIds = new Set<string>();
   let tiktokAgentCount = 0;
   for (const agent of run.agents) {
+    const selectionError = getAgentSourceSelectionError(agent, run);
+    if (selectionError) return selectionError;
     if (agentIds.has(agent.id)) return "Research agent IDs must be unique.";
     agentIds.add(agent.id);
 
@@ -79,12 +82,22 @@ function startPayloadMatchesPersisted(
   provided: ResearchRun,
   persisted: ResearchRun,
 ): boolean {
+  const providedSources = provided.allowedSources;
+  const persistedSources = persisted.allowedSources;
+  const sourceSelectionMatches = providedSources === undefined
+    ? persistedSources === undefined
+    : persistedSources !== undefined &&
+      providedSources.length === persistedSources.length &&
+      providedSources.every((source) => persistedSources.includes(source));
+
   return (
     provided.id === persisted.id &&
     provided.projectId === persisted.projectId &&
     provided.topic === persisted.topic &&
     provided.context === persisted.context &&
     provided.mode === persisted.mode &&
+    provided.allowWebFallback === persisted.allowWebFallback &&
+    sourceSelectionMatches &&
     resolveRunModel(provided) === resolveRunModel(persisted) &&
     provided.createdAt === persisted.createdAt
   );

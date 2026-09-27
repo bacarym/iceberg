@@ -6,6 +6,7 @@ import Link from "next/link";
 import { Icons } from "@/components/ui/icons";
 import { ChatMessage, TypingIndicator } from "./chat-message";
 import { ChatInput } from "./chat-input";
+import { ResearchSourcePicker } from "./research-source-picker";
 import { ResearchPlanEditor } from "./research-plan-editor";
 import { ResearchRunning } from "./research-running";
 import { ResearchSummary } from "./research-summary";
@@ -16,6 +17,7 @@ import {
   themesFromAgents,
 } from "@/lib/research/theme-agents";
 import { formatDuration } from "@/lib/research/cost-estimator";
+import { getResearchRunValidationError } from "@/lib/research/validation";
 import { SolutionProgress } from "./solution-progress";
 import { SolutionFinale } from "./solution-finale";
 import { BriefPreview } from "./brief-preview";
@@ -26,7 +28,7 @@ import {
   earliestArtifactTimestamp,
   splitConversationAroundArtifacts,
 } from "./split-conversation";
-import type { Backlog, Brief, Message, Phase, ResearchProblem, ResearchReport, ResearchRun } from "@/types";
+import type { DiscoveryState, Backlog, Brief, Message, Phase, ResearchProblem, ResearchReport, ResearchRun } from "@/types";
 import { useProjectStore } from "@/store/project-store";
 import {
   resolveAppModelId,
@@ -36,7 +38,7 @@ import { PhaseNavigation } from "@/components/sidebar/phase-navigation";
 
 interface ChatPanelProps {
   messages: Message[];
-  onSendMessage: (content: string, attachments?: MessageAttachment[]) => void;
+  onSendMessage: (content: string, attachments?: MessageAttachment[]) => void | Promise<void>;
   isLoading?: boolean;
   currentPhase: Phase;
   phases?: Record<Phase, import("@/types").PhaseStatus>;
@@ -51,7 +53,7 @@ interface ChatPanelProps {
 const phaseConfig: Record<Phase, { title: string; subtitle: string }> = {
   ideation: {
     title: "Discover",
-    subtitle: "Let's qualify your idea step by step",
+    subtitle: "Frame the question, then choose where to look",
   },
   research: {
     title: "Validate",
@@ -62,6 +64,13 @@ const phaseConfig: Record<Phase, { title: string; subtitle: string }> = {
     subtitle: "Design your product step by step",
   },
 };
+
+function discoveryScopeKey(projectId: string, discovery?: DiscoveryState): string {
+  return JSON.stringify([
+    projectId, discovery?.stage, discovery?.brief,
+    [...(discovery?.selectedSources ?? [])].sort(), discovery?.allowWebFallback,
+  ]);
+}
 
 export function ChatPanel({
   messages,
@@ -92,10 +101,13 @@ export function ChatPanel({
   const startRunInFlightRef = useRef(false);
   const [isStartingRun, setIsStartingRun] = useState(false);
   const [completedRun, setCompletedRun] = useState<ResearchRun | null>(null);
+  const planRequestRef = useRef(0);
+  const draftScopeRef = useRef<string | null>(null);
   
   const {
     getCurrentProject,
     setProjectModel,
+    setDiscoveryForProject,
     topic,
     updateDocumentByTitle,
     updateDocumentByTitleForProject,
@@ -120,6 +132,7 @@ export function ChatPanel({
     retryWelcomeMessage,
   } = useProjectStore();
   const project = getCurrentProject();
+  const persistedRunningRun = project?.researchRuns?.find((run) => run.status === "running");
   const brief = getBrief();
   const backlog = getBacklog();
   const projectChatError = project
@@ -275,6 +288,8 @@ export function ChatPanel({
     }
   }, [messages, isLoading]);
 
+  useEffect(() => () => { planRequestRef.current += 1; }, []);
+
   // Show research component when entering research phase
   useEffect(() => {
     if (currentPhase === "research") {
@@ -282,63 +297,56 @@ export function ChatPanel({
     }
   }, [currentPhase]);
 
-  // Extract qualification data from ideation messages for research
-  const getQualificationData = () => {
-    // Get ALL ideation messages (both user and assistant)
-    const ideationMessages = messages.filter(m => m.phase === "ideation");
-    
-    // Build full conversation context for research
-    const fullConversation = ideationMessages
-      .map(m => `${m.role === "user" ? "User" : "Assistant"}: ${m.content}`)
-      .join("\n\n");
-    
-    // Extract what the USER specifically said (their requests/topics)
-    const userMessages = ideationMessages
-      .filter(m => m.role === "user")
-      .map(m => m.content);
-    
-    // The first user message is typically the main topic
-    const firstUserMessage = userMessages[0] || "";
-    const allUserMessages = userMessages.join(" | ");
-    
-    // Extract assistant content for structured data
-    const assistantContent = ideationMessages
-      .filter(m => m.role === "assistant")
-      .map(m => m.content)
-      .join("\n");
+  useEffect(() => {
+    if (!persistedRunningRun || runningRunId) return;
+    planRequestRef.current += 1;
+    draftScopeRef.current = null;
+    setDraftRun(null);
+    setRunningRunId(persistedRunningRun.id);
+    setInitialRunningRun(persistedRunningRun);
+    setPlanPhase("running");
+  }, [persistedRunningRun, runningRunId]);
 
-    // Extract target audience from assistant messages
-    const targetMatch = assistantContent.match(/🎯\s*\*?\*?(?:Cible|Target)\*?\*?\s*:?\s*(.+?)(?:\n|❗)/s);
-    const targetAudience = targetMatch ? targetMatch[1].trim() : allUserMessages || topic || "";
-
-    // Extract problem from assistant messages
-    const problemMatch = assistantContent.match(/❗\s*\*?\*?(?:Problème|Problem|Focus)\*?\*?\s*:?\s*(.+?)(?:\n|💡)/s);
-    const problem = problemMatch ? problemMatch[1].trim() : "";
-
-    // The research topic should be the user's EXACT words from their first message
-    // This ensures we research exactly what they asked about (e.g., "Ledger ecommerce")
-    const researchTopic = firstUserMessage || topic || project?.name || "";
-
-    // Return both structured data AND full context
-    return { 
-      targetAudience, 
-      problem,
+  const getQualificationData = (currentProject = project) => {
+    const framingMessages = (currentProject?.messages ?? messages).filter((message) => message.phase !== "solution");
+    const fullConversation = framingMessages
+      .map((message) => `${message.role}: ${message.content}`).join("\n\n");
+    const firstRequest = framingMessages.find((message) => message.role === "user")?.content;
+    const researchTopic = currentProject?.discovery?.brief || firstRequest || topic || currentProject?.name || "";
+    return {
       researchTopic,
-      // Full context including what user said
-      fullContext: `RESEARCH TOPIC: ${researchTopic}\n\nUser's messages: ${allUserMessages}\n\nFull conversation:\n${fullConversation}`
+      fullContext: `CURRENT RESEARCH BRIEF: ${researchTopic}\n\nConversation (latest corrections take precedence):\n${fullConversation}`,
     };
   };
+  const sourceChoice: DiscoveryState = project?.discovery ?? {
+    stage: "choosing_sources", brief: getQualificationData().researchTopic,
+    recommendedSources: [], selectedSources: [], allowWebFallback: false,
+  };
+  const french = /[àâçéèêëîïôùûüœ]|\b(je|moi|veux|chercher|recherche|trouve|marché|idées)\b/i.test(
+    messages.filter((message) => message.role === "user").map((message) => message.content).join(" "),
+  );
 
   // ─── Research v2 Plan Editor flow ────────────────────────────────────
   const generatePlan = async (
     mode: "quick" | "deep" = "deep",
     revision?: { instruction: string; previous: ResearchRun },
+    selection?: DiscoveryState,
   ) => {
     const p = getCurrentProject();
     if (!p) return;
-    const previousDraft = draftRun;
+    const choice = selection ?? p.discovery;
+    const requestId = ++planRequestRef.current;
+    const scopeKey = discoveryScopeKey(p.id, choice);
+    const requestIsCurrent = () => {
+      const latest = getCurrentProject();
+      return requestId === planRequestRef.current && !!latest &&
+        discoveryScopeKey(latest.id, latest.discovery) === scopeKey;
+    };
     setPlanError(null);
     try {
+      if (!choice || choice.stage !== "ready" || !choice.selectedSources.length) {
+        throw new Error(french ? "Choisis les sources avant de préparer le plan." : "Choose sources before preparing the plan.");
+      }
       let requestModelId;
       try {
         requestModelId = resolveAppModelIdStrict(p.modelId);
@@ -347,9 +355,10 @@ export function ChatPanel({
           "This project has an unsupported model. Select a valid model before planning research.",
         );
       }
-      const { researchTopic: rt, fullContext: fc } = getQualificationData();
+      const { researchTopic: rt, fullContext: fc } = getQualificationData(p);
       setPlanPhase("planning");
       const images = await loadRecentImagesForApi(p.messages);
+      if (!requestIsCurrent()) return;
       const context = revision
         ? `${fc}\n\nCURRENT THEMED PLAN:\n${formatPlanForRevision(revision.previous)}\n\nRevise this plan according to the user request. Keep themed sub-agents.\nUSER REQUEST: ${revision.instruction}`
         : fc;
@@ -358,8 +367,10 @@ export function ChatPanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           projectId: p.id,
-          topic: rt || p.name,
+          topic: choice.brief || rt || p.name,
           context,
+          allowedSources: choice.selectedSources,
+          allowWebFallback: choice.allowWebFallback,
           mode,
           modelId: requestModelId,
           images,
@@ -370,6 +381,8 @@ export function ChatPanel({
         throw new Error(err.error || "Plan generation failed");
       }
       const data = (await res.json()) as { run: ResearchRun };
+      if (!requestIsCurrent()) return;
+      draftScopeRef.current = scopeKey;
       setDraftRun(data.run);
       setPlanPhase("editor");
       useProjectStore.getState().addMessage(
@@ -378,23 +391,35 @@ export function ChatPanel({
         { type: "research-plan" },
       );
     } catch (err) {
+      if (!requestIsCurrent()) return;
       setPlanError((err as Error).message);
-      if (revision && previousDraft) {
-        setDraftRun(previousDraft);
-        setPlanPhase("editor");
-        return;
-      }
       setPlanPhase("error");
     }
   };
 
-  const reviseDraftFromChat = async (instruction: string) => {
-    if (!draftRun) return;
-    useProjectStore.getState().addMessage("user", instruction);
-    await generatePlan(draftRun.mode, {
-      instruction,
-      previous: draftRun,
-    });
+  const sendChatMessage = async (content: string, attachments?: MessageAttachment[]) => {
+    const previousDraft = planPhase === "editor" ? draftRun : null;
+    const requestProject = getCurrentProject();
+    const previousDiscovery = requestProject?.discovery;
+    // A correction invalidates the old plan immediately, including a pending response.
+    if (!researchCompleted && planPhase !== "running") {
+      planRequestRef.current += 1;
+      draftScopeRef.current = null;
+      setDraftRun(null);
+      setPlanPhase("idle");
+    }
+    const revisionId = planRequestRef.current;
+    await onSendMessage(content, attachments);
+    const latest = getCurrentProject();
+    if (
+      previousDraft && latest?.id === requestProject?.id &&
+      revisionId === planRequestRef.current &&
+      latest?.discovery !== previousDiscovery &&
+      latest?.discovery?.stage === "ready" &&
+      !useProjectStore.getState().chatErrorsByProject?.[latest.id]
+    ) {
+      await generatePlan(previousDraft.mode, { instruction: content, previous: previousDraft }, latest.discovery);
+    }
   };
 
   const startRun = async (run: ResearchRun) => {
@@ -403,6 +428,15 @@ export function ChatPanel({
     setIsStartingRun(true);
     setPlanError(null);
     try {
+      const currentProject = getCurrentProject();
+      if (
+        isLoading || !currentProject || currentProject.discovery?.stage !== "ready" ||
+        draftScopeRef.current !== discoveryScopeKey(currentProject.id, currentProject.discovery)
+      ) {
+        throw new Error(french
+          ? "La demande a changé. Prépare un nouveau plan avant de lancer la recherche."
+          : "The request changed. Prepare a new plan before launching research.");
+      }
       const requestRun: ResearchRun = {
         ...run,
         modelId: resolveAppModelIdStrict(
@@ -437,26 +471,48 @@ export function ChatPanel({
 
   const cancelRun = async () => {
     if (!runningRunId) return;
+    const projectId = getCurrentProject()?.id;
+    setPlanError(null);
     try {
-      await fetch("/api/research/run", {
+      const response = await fetch("/api/research/run", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "cancel", runId: runningRunId }),
       });
+      if (response.ok && (await response.json()).accepted === true) {
+        updateResearchRun(runningRunId, { status: "cancelled", cancelledAt: new Date().toISOString() });
+        setRunningRunId(null);
+        setInitialRunningRun(null);
+        setPlanPhase("idle");
+        return;
+      }
+      if (response.status === 409) {
+        const snapshotResponse = await fetch(`/api/research/run/${runningRunId}`);
+        const snapshot = await snapshotResponse.json();
+        if (
+          snapshotResponse.ok && !getResearchRunValidationError(snapshot) &&
+          snapshot.id === runningRunId && snapshot.projectId === projectId &&
+          ["done", "partial", "failed", "cancelled"].includes(snapshot.status)
+        ) {
+          handleRunTerminal(snapshot);
+          return;
+        }
+      }
     } catch {
-      // swallow — polling will detect terminal state
+      // Keep tracking this run until the server confirms a terminal state.
     }
+    setPlanError(french
+      ? "L’annulation n’a pas pu être confirmée. Réessaie avant de préparer une autre recherche."
+      : "Cancellation could not be confirmed. Retry before preparing another research plan.");
   };
 
-  const handlePollingError = (message: string) => {
+  const handlePollingError = () => {
     void cancelRun();
-    setRunningRunId(null);
-    setInitialRunningRun(null);
-    setPlanError(message);
-    setPlanPhase("error");
   };
 
   const handleRunTerminal = (run: ResearchRun) => {
+    updateResearchRun(run.id, run);
+    if (getCurrentProject()?.id !== run.projectId) return;
     setRunningRunId(null);
     setInitialRunningRun(null);
     if (run.status === "failed") {
@@ -469,7 +525,6 @@ export function ChatPanel({
       return;
     }
     setCompletedRun(run);
-    updateResearchRun(run.id, run);
     if (run.report) {
       setResearchReport(run.report);
       updateDocumentByTitle("Research Report", [
@@ -601,22 +656,19 @@ export function ChatPanel({
         {currentPhase === "research" && showResearch && !researchCompleted && (
           <div className="workspace-thread-block">
             <div className="min-w-0 space-y-4">
-              {planPhase === "idle" && (
-                <div className="workspace-inset-row flex flex-col items-center gap-4 p-4">
-                  <div className="text-center">
-                    <div className="workspace-artifact-title">Ready to validate this problem?</div>
-                    <p className="workspace-card-copy mt-1 text-fg-muted">
-                      We&apos;ll propose themed sub-agents across Reddit, X, YouTube, Hacker News, Product Hunt and the web. You can change how many results each source collects before launching.
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => generatePlan("deep")}
-                    className="workspace-artifact-button flex items-center gap-2"
-                  >
-                    <Icons.search className="w-4 h-4" />
-                    Plan research
-                  </button>
-                </div>
+              {planPhase === "idle" && sourceChoice.stage !== "clarifying" && (
+                <ResearchSourcePicker
+                  key={`${project?.id}:${JSON.stringify(sourceChoice)}`}
+                  discovery={sourceChoice}
+                  french={french}
+                  disabled={isLoading}
+                  onConfirm={(sources, allowWebFallback) => {
+                    if (!project || sourceChoice.stage === "clarifying") return;
+                    const confirmed: DiscoveryState = { ...sourceChoice, stage: "ready", selectedSources: sources, allowWebFallback };
+                    setDiscoveryForProject(project.id, confirmed);
+                    void generatePlan("deep", undefined, confirmed);
+                  }}
+                />
               )}
 
               {planPhase === "planning" && (
@@ -629,6 +681,10 @@ export function ChatPanel({
               )}
 
               {planPhase === "editor" && draftRun && (
+                <div className="space-y-3">
+                <button type="button" disabled={isStartingRun} className="workspace-btn-ghost" onClick={() => { setDraftRun(null); setPlanPhase("idle"); }}>
+                  {french ? "Modifier les sources" : "Change sources"}
+                </button>
                 <ResearchPlanEditor
                   run={draftRun}
                   onRunChange={setDraftRun}
@@ -640,11 +696,14 @@ export function ChatPanel({
                   onRegeneratePlan={async (mode) => {
                     await generatePlan(mode);
                   }}
-                  isStarting={isStartingRun}
+                  isStarting={isStartingRun || isLoading}
                 />
+                </div>
               )}
 
               {planPhase === "running" && runningRunId && (
+                <div className="space-y-3">
+                {planError && <p role="alert" className="text-sm text-error">{planError}</p>}
                 <ResearchRunning
                   runId={runningRunId}
                   initialRun={initialRunningRun ?? undefined}
@@ -653,6 +712,7 @@ export function ChatPanel({
                   onCancel={cancelRun}
                   onPollingError={handlePollingError}
                 />
+                </div>
               )}
 
               {planPhase === "error" && (
@@ -661,7 +721,7 @@ export function ChatPanel({
                     {planError || "Something went wrong"}
                   </div>
                   <button
-                    onClick={() => generatePlan("deep")}
+                    onClick={() => setPlanPhase("idle")}
                     className="workspace-btn"
                   >
                     Retry
@@ -839,20 +899,11 @@ export function ChatPanel({
       <ChatInput
         key={retryDraft?.requestId ?? 0}
         onSend={(content, attachments) => {
-          if (
-            currentPhase === "research" &&
-            planPhase === "editor" &&
-            draftRun &&
-            content.trim()
-          ) {
-            void reviseDraftFromChat(content.trim());
-            return;
-          }
-          onSendMessage(content, attachments);
+          void sendChatMessage(content, attachments);
         }}
         modelId={resolveAppModelId(project?.modelId)}
         onModelChange={setProjectModel}
-        isLoading={isLoading}
+        isLoading={isLoading || isStartingRun}
         modelSelectionDisabled={solutionWelcomePending}
         initialValue={retryDraft?.value}
         initialAttachments={retryDraft?.attachments}

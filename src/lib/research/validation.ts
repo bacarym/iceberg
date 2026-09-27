@@ -59,6 +59,40 @@ export function isSourceId(value: unknown): value is SourceId {
   return typeof value === "string" && SOURCE_IDS.has(value as SourceId);
 }
 
+export function getSourceSelectionValidationError(
+  allowedSources: unknown,
+  allowWebFallback: unknown,
+  mode: ResearchRun["mode"],
+): string | null {
+  if (allowWebFallback !== undefined && typeof allowWebFallback !== "boolean") {
+    return "allowWebFallback must be a boolean.";
+  }
+  if (allowedSources === undefined) return null;
+  if (
+    !Array.isArray(allowedSources) ||
+    allowedSources.length === 0 ||
+    !allowedSources.every(isSourceId)
+  ) {
+    return "allowedSources must be a non-empty list of supported research sources.";
+  }
+  if (new Set(allowedSources).size !== allowedSources.length) {
+    return "Selected research sources must be unique.";
+  }
+  if (allowedSources.includes("apify-tiktok") && mode !== "deep") {
+    return "TikTok Signal Intelligence is available only in deep mode.";
+  }
+  return null;
+}
+
+export function getAgentSourceSelectionError(
+  agent: Pick<PlannedAgent, "sourceId">,
+  run: Pick<ResearchRun, "allowedSources">,
+): string | null {
+  return run.allowedSources !== undefined && !run.allowedSources.includes(agent.sourceId)
+    ? `Research agent source ${agent.sourceId} is outside the selected sources.`
+    : null;
+}
+
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
@@ -392,6 +426,12 @@ export function getResearchRunValidationError(
   if (!isResearchMode(value.mode)) {
     return "Unsupported research mode.";
   }
+  const selectionError = getSourceSelectionValidationError(
+    value.allowedSources,
+    value.allowWebFallback,
+    value.mode,
+  );
+  if (selectionError) return selectionError;
   if (
     value.modelId !== undefined &&
     !isAppModelId(value.modelId)
@@ -410,6 +450,10 @@ export function getResearchRunValidationError(
   for (const agent of value.agents) {
     const error = getPlannedAgentValidationError(agent);
     if (error) return error;
+    const selectionError = getAgentSourceSelectionError(agent, {
+      allowedSources: value.allowedSources as SourceId[] | undefined,
+    });
+    if (selectionError) return selectionError;
   }
   if (
     !isNonNegativeNumber(value.estimatedCostUsd)

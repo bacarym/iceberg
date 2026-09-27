@@ -92,6 +92,19 @@ describe("synthesizer", () => {
     };
   }
 
+  it("uses the latest clarified objective and requested output in the final synthesis", async () => {
+    mockGeminiJson({ title: "US app opportunities", insights: [], topProblems: [] });
+    const run = completedRun("gemini-3.5-flash");
+    run.context = "Latest clarification: at least five ideas for simple apps, primarily in the US. Existing competitors are acceptable.";
+    await synthesize(run);
+    const request = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    const prompt = request.contents[0].parts[0].text;
+    expect(prompt).toContain(run.context);
+    expect(prompt).toMatch(/latest.*corrections.*precedence/i);
+    expect(prompt).toMatch(/requested.*number/i);
+    expect(prompt).toMatch(/insufficient.*evidence|evidence.*insufficient/i);
+  });
+
   it("analyzeAgent returns structured analysis for a few items", async () => {
     mockGeminiJson({
       keyProblems: ["Firmware bugs"],

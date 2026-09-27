@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { generatePlan } from "./planner";
+import { createCatalogTikTokQueryPlan } from "./tiktok-query-plan";
 
 describe("planner", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
@@ -80,6 +81,95 @@ describe("planner", () => {
       ],
     };
   }
+
+  it.each([undefined, true])("restricts planner methods to selected sources and persists fallback %s", async (allowWebFallback) => {
+    const first = hnTheme();
+    const second = { ...hnTheme(), id: "hn-second", title: "Second HN theme" };
+    mockOpenAiResponse(JSON.stringify({ themes: [first, second] }));
+
+    const run = await generatePlan({
+      projectId: "p1", topic: "creator workflows", mode: "quick",
+      modelId: "gpt-5.6-luna", allowedSources: ["hn-algolia"], allowWebFallback,
+    });
+
+    expect(run.allowedSources).toEqual(["hn-algolia"]);
+    expect(run.allowWebFallback).toBe(allowWebFallback ?? false);
+    expect(run.agents.every((agent) => agent.sourceId === "hn-algolia")).toBe(true);
+    const request = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    const prompt = request.input;
+    expect(prompt).toContain('id: "hn-discussions"');
+    expect(prompt).not.toContain('"reddit-complaints"');
+    expect(prompt).not.toContain('"generic-web"');
+    expect(request.text.format.schema.properties.themes.items.properties.sources.items.properties.agentDefId.enum)
+      .toEqual(["hn-discussions"]);
+  });
+
+  it.each([
+    { allowedSources: [] },
+    { allowedSources: ["hn-algolia", "hn-algolia"] },
+    { allowedSources: ["unknown"] },
+    { allowedSources: null },
+    { allowedSources: ["apify-tiktok"] },
+    { allowedSources: ["hn-algolia"], allowWebFallback: "yes" },
+  ])("rejects invalid source selection before any model call: %j", async (selection) => {
+    mockGeminiResponse(JSON.stringify({ themes: [webTheme(), hnTheme()] }));
+    await expect(generatePlan({
+      projectId: "p1", topic: "creator workflows", mode: "quick",
+      modelId: "gemini-3.5-flash", ...selection,
+    } as Parameters<typeof generatePlan>[0])).rejects.toThrow();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects a model plan that includes an unselected source", async () => {
+    mockGeminiResponse(JSON.stringify({ themes: [webTheme(), hnTheme()] }));
+    await expect(generatePlan({
+      projectId: "p1", topic: "creator workflows", mode: "quick",
+      modelId: "gemini-3.5-flash", allowedSources: ["hn-algolia"],
+    })).rejects.toThrow();
+  });
+
+  it("reports selected sources omitted by the model instead of silently dropping them", async () => {
+    mockGeminiResponse(JSON.stringify({ themes: [webTheme(), webTheme("web-2")] }));
+    await expect(generatePlan({
+      projectId: "p1", topic: "creator workflows", mode: "quick",
+      modelId: "gemini-3.5-flash", allowedSources: ["hn-algolia", "tavily"],
+    })).rejects.toThrow(/selected sources.*hn-algolia/i);
+  });
+
+  it("allows a TikTok-only selection through one theme with one bounded agent", async () => {
+    mockGeminiResponse(JSON.stringify({ themes: [{
+      id: "tiktok", title: "Creator signals", focus: "Emerging demand",
+      sources: [{ agentDefId: "tiktok-signal-intelligence", query: "creator workflows",
+        focus: "creator needs", maxItems: 100,
+        tiktokQueries: createCatalogTikTokQueryPlan("creator workflows").queries.map(({ lane, text, language }) => ({ lane, text, language })),
+      }],
+    }] }));
+    const run = await generatePlan({
+      projectId: "p1", topic: "creator workflows", mode: "deep",
+      modelId: "gemini-3.5-flash", allowedSources: ["apify-tiktok"],
+    });
+    expect(run.agents).toHaveLength(1);
+    expect(run.agents[0].sourceId).toBe("apify-tiktok");
+    const request = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    const example = JSON.parse(request.contents[0].parts[0].text.split("Return STRICT JSON only, no prose, no markdown fences:\n")[1]);
+    expect(example.themes[0].sources[0].tiktokQueries).toHaveLength(5);
+  });
+
+  it("rejects duplicated TikTok agents that cannot be launched within the existing run limit", async () => {
+    const source = {
+      agentDefId: "tiktok-signal-intelligence", query: "creator workflows", focus: "creator needs", maxItems: 100,
+      tiktokQueries: createCatalogTikTokQueryPlan("creator workflows").queries.map(({ lane, text, language }) => ({ lane, text, language })),
+    };
+    mockGeminiResponse(JSON.stringify({ themes: [
+      { id: "tiktok-1", title: "Creators", focus: "Needs", sources: [source] },
+      { id: "tiktok-2", title: "Purchase signals", focus: "Intent", sources: [source] },
+      hnTheme(),
+    ] }));
+    await expect(generatePlan({
+      projectId: "p1", topic: "creator workflows", mode: "deep",
+      modelId: "gemini-3.5-flash", allowedSources: ["apify-tiktok", "hn-algolia"],
+    })).rejects.toThrow("invalid structured output");
+  });
 
   it("produces a themed ResearchRun draft with catalog sources and maxItems", async () => {
     mockGeminiResponse(

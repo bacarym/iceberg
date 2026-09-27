@@ -379,6 +379,7 @@ export default function AppPage() {
       >
         <div className="workspace-panel min-h-0 min-w-0 overflow-hidden">
           <ChatPanel
+            key={project.id}
             messages={project.messages}
             onSendMessage={processUserMessage}
             isLoading={isLoading}

@@ -200,6 +200,67 @@ describe("POST /api/research/run model propagation", () => {
     );
   });
 
+  it.each([
+    { allowedSources: undefined, allowWebFallback: false },
+    { allowedSources: ["tavily", "apify-reddit"], allowWebFallback: false },
+    { allowedSources: ["tavily"], allowWebFallback: true },
+    { allowedSources: ["tavily"], allowWebFallback: undefined },
+  ])("rejects attempts to change a persisted source policy at start: %j", async (change) => {
+    const persisted: ResearchRun = { ...run, allowedSources: ["tavily"], allowWebFallback: false };
+    mocks.readRun.mockResolvedValue(persisted);
+    const response = await POST(request({
+      action: "start", runId: run.id, payload: { run: { ...persisted, ...change } },
+    }));
+    expect(response.status).toBe(409);
+    expect(mocks.writeRun).not.toHaveBeenCalled();
+    expect(mocks.runPlan).not.toHaveBeenCalled();
+  });
+
+  it("rejects an edited start agent outside the selected sources", async () => {
+    const persisted: ResearchRun = { ...run, allowedSources: ["tavily"], allowWebFallback: false };
+    mocks.readRun.mockResolvedValue(persisted);
+    const response = await POST(request({
+      action: "start", runId: run.id, payload: { run: {
+        ...persisted,
+        agents: [{ ...agent, sourceId: "apify-reddit", agentDefId: "reddit-complaints" }],
+      } },
+    }));
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toMatch(/selected sources/i);
+    expect(mocks.writeRun).not.toHaveBeenCalled();
+    expect(mocks.runPlan).not.toHaveBeenCalled();
+  });
+
+  it("rejects adding an agent outside the selected sources", async () => {
+    mocks.readRun.mockResolvedValue({ ...run, status: "done", allowedSources: ["tavily"], allowWebFallback: false });
+    const response = await POST(request({
+      action: "add-agent", runId: run.id,
+      agent: { ...agent, id: "reddit-added", sourceId: "apify-reddit", agentDefId: "reddit-complaints" },
+    }));
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toMatch(/selected sources/i);
+    expect(mocks.writeRun).not.toHaveBeenCalled();
+    expect(mocks.runSingleAgent).not.toHaveBeenCalled();
+  });
+
+  it("rejects rerunning a persisted agent outside the selected sources", async () => {
+    mocks.readRun.mockResolvedValue({ ...run, status: "done", allowedSources: ["apify-reddit"], allowWebFallback: false });
+    const response = await POST(request({ action: "rerun-agent", runId: run.id, agentId: agent.id }));
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toMatch(/selected sources/i);
+    expect(mocks.writeRun).not.toHaveBeenCalled();
+    expect(mocks.runSingleAgent).not.toHaveBeenCalled();
+  });
+
+  it.each([{ allowedSources: [] }, { allowedSources: ["unknown"] }, { allowedSources: ["tavily", "tavily"] }, { allowedSources: null }])("rejects malformed run source policies: %j", async ({ allowedSources }) => {
+    const response = await POST(request({
+      action: "start", runId: run.id, payload: { run: { ...run, allowedSources } },
+    }));
+    expect(response.status).toBe(400);
+    expect(mocks.runPlan).not.toHaveBeenCalled();
+    expect(mocks.writeRun).not.toHaveBeenCalled();
+  });
+
   it("binds the run model to analysis and synthesis hooks", async () => {
     const response = await POST(
       request({

@@ -45,6 +45,12 @@ export interface CallModelJsonTypedOptions<T>
   validate?: (value: T) => boolean;
 }
 
+export interface CallModelConversationJsonOptions<T>
+  extends Omit<CallModelJsonTypedOptions<T>, "prompt" | "images"> {
+  system?: string;
+  messages: ModelMessage[];
+}
+
 type ModelClientErrorCode =
   | "configuration"
   | "provider"
@@ -1220,11 +1226,11 @@ function validateJsonOutput(
 ): unknown;
 function validateJsonOutput<T>(
   raw: string,
-  options: CallModelJsonTypedOptions<T>,
+  options: Omit<CallModelJsonTypedOptions<T>, "prompt">,
 ): T;
 function validateJsonOutput<T>(
   raw: string,
-  options: CallModelJsonOptions | CallModelJsonTypedOptions<T>,
+  options: CallModelJsonOptions | Omit<CallModelJsonTypedOptions<T>, "prompt">,
 ): unknown | T {
   const parsed = parseJsonOutput(raw);
   if (!matchesJsonSchema(parsed, options.schema)) {
@@ -1270,6 +1276,29 @@ export async function callModelText(
     () => callSelectedTextProvider(model, options),
     true,
   );
+}
+
+/** Structured responses that retain the roles and images of a conversation. */
+export async function callModelConversationJson<T>(
+  options: CallModelConversationJsonOptions<T>,
+): Promise<T> {
+  assertSupportedJsonSchema(options.schema);
+  const model = getSelectedModel(options.modelId);
+  const providerModelId = getProviderModelId(model);
+  return withSingleRetry(async () => {
+    const raw = model.provider === "gemini"
+      ? await sendGeminiRequest(providerModelId, {
+          system: options.system,
+          messages: buildTextMessages(options),
+          temperature: options.temperature,
+          responseMimeType: "application/json",
+        })
+      : await sendOpenAiRequest(providerModelId, {
+          input: buildOpenAiTextInput(options),
+          jsonSchema: { name: options.schemaName, schema: options.schema },
+        });
+    return validateJsonOutput(raw, options);
+  }, true);
 }
 
 export function callModelJson(

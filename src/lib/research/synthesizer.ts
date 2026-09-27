@@ -332,6 +332,15 @@ export async function synthesize(
   const prompt = `You are a research synthesizer. Merge findings from ${doneAgents.length} agent analyses into a single structured report.
 
 TOPIC: "${run.topic}"
+CLARIFIED OBJECTIVE AND CONTEXT:
+${run.context?.trim() || "No additional context was provided."}
+
+USER OBJECTIVE:
+- Give the latest explicit corrections in the context precedence over earlier wording or assumptions in the topic.
+- Honor the requested outcome, number of ideas, target geography and audience, simplicity constraints, and acceptance of existing competitors. If the user asks for several opportunities, compare distinct opportunities rather than forcing a verdict on one product.
+- Produce the requested number of evidence-backed opportunities when the evidence supports it. If evidence is insufficient, explain the shortfall and uncertainty instead of inventing findings.
+- For app opportunities, use each problem and its evidence to explain the affected audience, observed signal, a minimal app, known alternatives, a possible angle, difficulty, and a monetization hypothesis. Distinguish observations from hypotheses; few competitors found does not establish low saturation.
+
 AGENT ANALYSES (JSON):
 ${JSON.stringify(analyses, null, 2)}
 
@@ -350,7 +359,7 @@ Return STRICT JSON only:
       "problem": "...",
       "intensity": 1-10,
       "mentions": <number>,
-      "evidence": "1-2 sentences",
+      "evidence": "grounded evidence and details needed for the user objective; distinguish observations from hypotheses",
       "quote": "representative user quote, or null",
       "citedAgentIds": ["agent ids that support this"],
       "citedUrls": ["source urls"]

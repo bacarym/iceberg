@@ -35,6 +35,36 @@ describe("POST /api/research/plan", () => {
     mocks.maybeCleanup.mockReset();
   });
 
+  it("forwards explicit sources and disables fallback unless explicitly enabled", async () => {
+    mocks.generatePlan.mockResolvedValue({ id: "run-selected" });
+    const response = await POST(request({
+      projectId: "project-1", topic: "US app ideas", mode: "deep",
+      allowedSources: ["apify-reddit", "apify-tiktok"],
+    }));
+    expect(response.status).toBe(200);
+    expect(mocks.generatePlan).toHaveBeenCalledWith(expect.objectContaining({
+      allowedSources: ["apify-reddit", "apify-tiktok"], allowWebFallback: false,
+    }));
+  });
+
+  it.each([
+    { allowedSources: [] },
+    { allowedSources: null },
+    { allowedSources: ["apify-reddit", "apify-reddit"] },
+    { allowedSources: ["unlisted-platform"] },
+    { allowedSources: "apify-reddit" },
+    { allowedSources: ["apify-tiktok"], mode: "quick" },
+    { allowedSources: ["apify-reddit"], allowWebFallback: "yes" },
+  ])("rejects invalid source choices before planning: %j", async (selection) => {
+    mocks.generatePlan.mockResolvedValue({ id: "run-invalid" });
+    const response = await POST(request({
+      projectId: "project-1", topic: "US app ideas", mode: "deep", ...selection,
+    }));
+    expect(response.status).toBe(400);
+    expect(mocks.generatePlan).not.toHaveBeenCalled();
+    expect(mocks.writeRun).not.toHaveBeenCalled();
+  });
+
   it("requires a whitelisted model and forwards it to the planner", async () => {
     mocks.generatePlan.mockResolvedValue({
       id: "run-1",

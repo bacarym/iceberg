@@ -3,7 +3,14 @@ import { NextRequest } from "next/server";
 import { MAX_MODEL_OUTPUT_TOKENS } from "@/lib/llm/models";
 import { GET, POST } from "./route";
 
+function discoveryOutput(message: string) {
+  return JSON.stringify({ message, discovery: {
+    stage: "clarifying", brief: "", recommendedSources: [], selectedSources: [], allowWebFallback: false,
+  } });
+}
+
 function makeGeminiResponse(text: string, finishReason = "STOP") {
+  text = discoveryOutput(text);
   return Response.json({
     candidates: [
       {
@@ -18,6 +25,7 @@ function makeOpenAiResponse(
   text: string,
   status: "completed" | "incomplete" = "completed",
 ) {
+  text = discoveryOutput(text);
   return Response.json({
     status,
     output_text: text,
@@ -148,7 +156,7 @@ describe("POST /api/chat", () => {
     expect(body.generationConfig).toMatchObject({
       temperature: 0.7,
       maxOutputTokens: MAX_MODEL_OUTPUT_TOKENS,
-      responseMimeType: "text/plain",
+      responseMimeType: "application/json",
     });
   });
 

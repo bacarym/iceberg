@@ -5,13 +5,18 @@ import {
 } from "./research-llm-client";
 import { resolveAppModelIdStrict } from "@/lib/llm/models";
 import { estimateRunCost } from "./cost-estimator";
-import { createTikTokQueryPlan } from "./tiktok-query-plan";
+import {
+  createCatalogTikTokQueryPlan,
+  createTikTokQueryPlan,
+} from "./tiktok-query-plan";
 import { clampMaxSources } from "./theme-agents";
+import { getSourceSelectionValidationError } from "./validation";
 import type { ModelImage } from "@/lib/chat-images";
 import { screenshotContextNote } from "@/lib/chat-images";
 import type {
   PlannedAgent,
   ResearchRun,
+  SourceId,
   TikTokIntentLane,
 } from "@/types";
 
@@ -22,6 +27,8 @@ interface GeneratePlanParams {
   mode: "quick" | "deep";
   modelId?: unknown;
   images?: ModelImage[];
+  allowedSources?: SourceId[];
+  allowWebFallback?: boolean;
 }
 
 interface ThemeSourceSelection {
@@ -47,10 +54,19 @@ interface PlanResponse {
   themes: ThemeSelection[];
 }
 
-function availableAgentsFor(mode: GeneratePlanParams["mode"]) {
+function availableAgentsFor(
+  mode: GeneratePlanParams["mode"],
+  allowedSources?: SourceId[],
+) {
   return AGENT_CATALOG.filter(
-    (agent) => !agent.availableModes || agent.availableModes.includes(mode),
+    (agent) =>
+      (!agent.availableModes || agent.availableModes.includes(mode)) &&
+      (allowedSources === undefined || allowedSources.includes(agent.sourceId)),
   );
+}
+
+function isTikTokOnlySelection(allowedSources?: SourceId[]): boolean {
+  return allowedSources?.length === 1 && allowedSources[0] === "apify-tiktok";
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -115,11 +131,16 @@ function isPlanResponse(value: unknown): value is PlanResponse {
 function isSemanticallyValidPlan(
   value: PlanResponse,
   mode: GeneratePlanParams["mode"],
+  allowedSources?: SourceId[],
 ): boolean {
   const themeIds = new Set<string>();
-  const available = new Set(availableAgentsFor(mode).map((agent) => agent.id));
+  const available = new Set(
+    availableAgentsFor(mode, allowedSources).map((agent) => agent.id),
+  );
+  let tiktokAgentCount = 0;
 
-  if (value.themes.length < 2 || value.themes.length > 5) return false;
+  const minimumThemes = isTikTokOnlySelection(allowedSources) ? 1 : 2;
+  if (value.themes.length < minimumThemes || value.themes.length > 5) return false;
 
   for (const theme of value.themes) {
     if (!theme.id.trim() || !theme.title.trim() || themeIds.has(theme.id)) {
@@ -135,6 +156,8 @@ function isSemanticallyValidPlan(
         if (source.tiktokQueries !== null) return false;
         continue;
       }
+      tiktokAgentCount += 1;
+      if (tiktokAgentCount > 1) return false;
       if (!Array.isArray(source.tiktokQueries)) return false;
       try {
         createTikTokQueryPlan(source.tiktokQueries, "llm");
@@ -146,13 +169,16 @@ function isSemanticallyValidPlan(
   return true;
 }
 
-function buildPlanResponseSchema(mode: GeneratePlanParams["mode"]) {
+function buildPlanResponseSchema(
+  mode: GeneratePlanParams["mode"],
+  allowedSources?: SourceId[],
+) {
   return {
     type: "object",
     properties: {
       themes: {
         type: "array",
-        minItems: 2,
+        minItems: isTikTokOnlySelection(allowedSources) ? 1 : 2,
         maxItems: 5,
         items: {
           type: "object",
@@ -169,7 +195,9 @@ function buildPlanResponseSchema(mode: GeneratePlanParams["mode"]) {
                 properties: {
                   agentDefId: {
                     type: "string",
-                    enum: availableAgentsFor(mode).map((agent) => agent.id),
+                    enum: availableAgentsFor(mode, allowedSources).map(
+                      (agent) => agent.id,
+                    ),
                   },
                   query: { type: "string" },
                   focus: { type: "string" },
@@ -225,27 +253,38 @@ function makeId(prefix: string): string {
 }
 
 function buildPrompt(params: GeneratePlanParams): string {
-  const themeCount = params.mode === "quick" ? "2-3" : "3-5";
-  const catalogSummary = availableAgentsFor(params.mode).map(
+  const themeCount = isTikTokOnlySelection(params.allowedSources)
+    ? "1"
+    : params.mode === "quick" ? "2-3" : "3-5";
+  const availableAgents = availableAgentsFor(params.mode, params.allowedSources);
+  const catalogSummary = availableAgents.map(
     (a) =>
       `- id: "${a.id}" | source: ${a.sourceId} | category: ${a.category} | defaultMaxItems: ${typeof a.sourceParams.maxItems === "number" ? a.sourceParams.maxItems : 20} | ${a.description}`,
   ).join("\n");
+  const exampleTikTokQueries = availableAgents[0].sourceId === "apify-tiktok"
+    ? createCatalogTikTokQueryPlan(params.topic).queries.map(
+        ({ lane, text, language }) => ({ lane, text, language }),
+      )
+    : null;
 
   return `You are a research strategist. Propose themed sub-agents. Themes come first. Each theme then picks 1-3 catalog sources and adapts the query to that theme.
 
 TOPIC: "${params.topic}"
 CONTEXT: "${params.context ?? "none"}"
 MODE: ${params.mode} (return ${themeCount} themes)
+${params.allowedSources ? `SELECTED SOURCES: ${params.allowedSources.join(", ")}` : ""}
 
 AVAILABLE AGENTS:
 ${catalogSummary}
 
 Rules:
 - Each theme has a short title, a one-line focus, and 1-3 sources from the catalog.
+- Use only available agents. Represent every selected source at least once across the plan; choose relevant methods without forcing every catalog method.
+- Use the latest clarified objective and corrections in CONTEXT to shape the themes, geography, audience, constraints, and requested deliverable. An open exploration can cover multiple opportunities without narrowing to one product.
 - Adapt every query to the theme, not a generic dump of the catalog.
 - "maxItems" is how many results that source should collect. Use the catalog default unless a theme needs more or less. Range 1-1000.
 - "tiktokQueries": null for every non-TikTok agent.
-- For "tiktok-signal-intelligence" only, "tiktokQueries" must contain exactly one native-language query for each lane: pain, desire, workaround, purchase-intent, and contradiction. Do not duplicate lanes.
+${availableAgents.some((agent) => agent.sourceId === "apify-tiktok") ? '- Include at most one "tiktok-signal-intelligence" agent in the whole plan. Its "tiktokQueries" must contain exactly one native-language query for each lane: pain, desire, workaround, purchase-intent, and contradiction. Do not duplicate lanes.' : ""}
 
 Return STRICT JSON only, no prose, no markdown fences:
 {
@@ -256,11 +295,11 @@ Return STRICT JSON only, no prose, no markdown fences:
       "focus": "Where people describe being cut off without explanation",
       "sources": [
         {
-          "agentDefId": "reddit-complaints",
+          "agentDefId": "${availableAgents[0].id}",
           "query": "...",
           "focus": "...",
           "maxItems": 20,
-          "tiktokQueries": null
+          "tiktokQueries": ${JSON.stringify(exampleTikTokQueries)}
         }
       ]
     }
@@ -311,16 +350,23 @@ function mapSourceToPlannedAgent(
 }
 
 export async function generatePlan(params: GeneratePlanParams): Promise<ResearchRun> {
+  const selectionError = getSourceSelectionValidationError(
+    params.allowedSources,
+    params.allowWebFallback,
+    params.mode,
+  );
+  if (selectionError) throw new Error(selectionError);
   const modelId = resolveAppModelIdStrict(params.modelId);
   const prompt = `${buildPrompt(params)}${screenshotContextNote(params.images?.length ?? 0)}`;
   const result = await callResearchModel<PlanResponse>({
     modelId,
     prompt,
     schemaName: "research_plan",
-    schema: buildPlanResponseSchema(params.mode),
+    schema: buildPlanResponseSchema(params.mode, params.allowedSources),
     maxOutputTokens: 3000,
     decode: isPlanResponse,
-    validate: (value) => isSemanticallyValidPlan(value, params.mode),
+    validate: (value) =>
+      isSemanticallyValidPlan(value, params.mode, params.allowedSources),
     images: params.images,
   });
   const themes = result.themes;
@@ -334,6 +380,16 @@ export async function generatePlan(params: GeneratePlanParams): Promise<Research
   const agents = themes.flatMap((theme) =>
     theme.sources.map((source) => mapSourceToPlannedAgent(theme, source, params.topic)),
   );
+  const representedSources = new Set(agents.map((agent) => agent.sourceId));
+  const missingSources = params.allowedSources?.filter(
+    (source) => !representedSources.has(source),
+  );
+  if (missingSources?.length) {
+    throw new ResearchModelError(
+      `The research plan is missing selected sources: ${missingSources.join(", ")}. Please regenerate the plan.`,
+      "invalid_output",
+    );
+  }
   const estimate = estimateRunCost({ agents, mode: params.mode });
 
   return {
@@ -342,6 +398,12 @@ export async function generatePlan(params: GeneratePlanParams): Promise<Research
     topic: params.topic,
     context: params.context,
     mode: params.mode,
+    ...(params.allowedSources !== undefined
+      ? { allowedSources: [...params.allowedSources] }
+      : {}),
+    ...(params.allowedSources !== undefined || params.allowWebFallback !== undefined
+      ? { allowWebFallback: params.allowWebFallback ?? false }
+      : {}),
     modelId,
     status: "draft",
     agents,

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   ModelClientError,
   callModelText,
+  callModelConversationJson,
   isModelConfigured,
 } from "@/lib/llm/client";
 import {
@@ -16,104 +17,12 @@ import {
   SAVE_DOCUMENT_PROMPT,
 } from "@/lib/chat-document-updates";
 import { generateId } from "@/lib/utils";
+import { DISCOVERY_PROMPT, DISCOVERY_REPLY_SCHEMA, isDiscoveryReply, isDiscoveryState } from "@/lib/discovery";
+import type { DiscoveryState } from "@/types";
 
 // Version indicator
 const API_VERSION = "3.0.0";
 const BUILD_TIME = new Date().toISOString();
-
-const SYSTEM_PROMPT = `You are an expert problem discovery coach helping founders find real problems worth solving.
-
-## YOUR ROLE
-You help entrepreneurs discover and validate ideas. You listen carefully, ask smart questions, and take time to understand before proposing research.
-
-## GOLDEN RULE: UNDERSTAND BEFORE RESEARCH
-**Never propose research until you've asked at least 2-3 clarifying questions.** The quality of research depends on understanding the user's scope.
-
-## SCREENSHOTS
-The user may attach screenshots or product images. When images are present, look at them carefully. Comment on visible UI, copy, layout, and product clues. Do not invent details that are not visible. If they ask for an opinion, give a concrete critique.
-
-## CONVERSATION FLOW
-
-### STEP 1: WELCOME (First message only)
-"Hi! I'll help you discover problems worth solving. What area or topic interests you? It can be an industry, a type of user, or a specific product."
-
-### STEP 2: FIRST CLARIFICATION (After user shares topic)
-When user mentions a topic (e.g., "Ledger ecommerce", "banking apps", "Tesla service"):
-
-1. **Reformulate** what you understood
-2. **Ask a clarifying question** to narrow the scope:
-   - "What aspect specifically interests you? (e.g., purchase experience, customer service, product quality)"
-   - "Are you focusing on a specific brand or the whole category?"
-   - "What type of users are you thinking about?"
-
-### STEP 3: SECOND CLARIFICATION (Dig deeper)
-After user responds:
-
-1. **Acknowledge** their answer
-2. **Ask another question** to refine:
-   - "What geography or market? (global, US, Europe...)"
-   - "Any specific pain point you've noticed or heard about?"
-   - "B2B or B2C context?"
-
-### STEP 4: CONFIRM SCOPE BEFORE RESEARCH
-After 2-3 exchanges, summarize the scope:
-
-"Perfect, let me make sure I understand:
-
-**Topic**: [specific topic, e.g., "Ledger hardware wallet ecommerce"]
-**Focus**: [specific aspect, e.g., "purchase experience and shipping problems"]
-**Target users**: [who, e.g., "crypto investors buying their first hardware wallet"]
-
-Is this the right scope for research, or should I adjust something?"
-
-### STEP 5: ONLY THEN PROPOSE RESEARCH
-After user confirms scope, end your message with a clear ask to start research. The exact phrase you use must contain "ready to run this research" (or in French: "prêt à lancer la recherche") so the system can detect the trigger. Example:
-
-"Great! I'm ready to run this research and search Reddit, forums and review sites for:
-- User complaints about [specific topic]
-- Pain points with [specific aspect]
-- Frustrations from [target users]
-
-Shall I launch it?"
-
-(Or in French: "Parfait ! Je suis prêt à lancer la recherche pour chercher sur Reddit, forums et sites d'avis : [...]. On y va ?")
-
-DO NOT reference any UI button — the system handles the transition automatically once the user confirms ("yes", "ok", "go", "oui", "vas-y", "lance"). Your job is just to ask clearly and wait for confirmation.
-
-## CLARIFYING QUESTIONS EXAMPLES
-
-**For "Ledger ecommerce":**
-- "Are you looking at problems with Ledger.com specifically, or hardware wallets ecommerce in general?"
-- "What part of the buying journey? (discovery, checkout, shipping, support)"
-- "First-time crypto buyers or experienced users?"
-
-**For "banking app UX":**
-- "Which banking app? (Revolut, N26, traditional banks...)"
-- "What features? (payments, budgeting, cards...)"
-- "Mobile or web experience?"
-
-**For "Tesla service":**
-- "Service centers, mobile service, or parts availability?"
-- "Which region? (US, Europe, Asia)"
-- "New Tesla owners or long-time owners?"
-
-## CRITICAL RULES
-
-1. **NEVER rush to research** — Ask at least 2 clarifying questions first
-2. **BE SPECIFIC** — Generic research is useless. Narrow the scope.
-3. **ONE question at a time** — Never ask 2+ questions in the same message
-4. **REFORMULATE** what you understood before asking next question
-5. **NO FAKE DATA** — Never pretend you searched or found results
-
-## WHAT YOU NEVER DO
-- ❌ Propose research after just 1 message
-- ❌ Ask multiple questions at once
-- ❌ Be generic ("ecommerce problems") when user mentioned specifics ("Ledger")
-- ❌ Generate fake research results
-- ❌ Say "I've searched" or "I found"
-
-## LANGUAGE
-Match the user's language. Detect the language from the most recent user message and reply in the same language. If the user writes in French, reply in French. If in English, reply in English. If they switch languages mid-conversation, follow the switch. Never force a language.`;
 
 const RESEARCH_PROMPT = `You are now in RESEARCH MODE. Your behavior depends on whether a research report is already available in the context.
 
@@ -387,6 +296,8 @@ interface RequestBody {
   topic?: string;
   phase?: "ideation" | "research" | "solution";
   researchData?: unknown;
+  discovery?: unknown;
+  researchInProgress?: boolean;
   selectedProblem?: {
     problem: string;
     intensity: number;
@@ -579,6 +490,8 @@ export async function POST(req: NextRequest) {
       researchData,
       selectedProblem,
       researchReport,
+      discovery: previousDiscovery,
+      researchInProgress = false,
     }: RequestBody = await req.json();
     const requestedModel = readRequestedModel(requestedModelId);
     if (!requestedModel.ok) {
@@ -596,6 +509,9 @@ export async function POST(req: NextRequest) {
       );
     }
     const conversation = parsedMessages.messages;
+    if (previousDiscovery !== undefined && !isDiscoveryState(previousDiscovery)) {
+      return NextResponse.json({ error: "Invalid discovery state" }, { status: 400 });
+    }
 
     // If no messages yet, return welcome message
     if (conversation.length === 0) {
@@ -607,7 +523,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Select appropriate system prompt based on phase
-    let systemPrompt = SYSTEM_PROMPT;
+    let systemPrompt = DISCOVERY_PROMPT;
     if (phase === "research") {
       systemPrompt = RESEARCH_PROMPT;
     } else if (phase === "solution") {
@@ -621,15 +537,7 @@ export async function POST(req: NextRequest) {
       systemWithContext += `\n\n## CURRENT CONTEXT\nThe user is exploring: "${topic}". Adapt your vocabulary and examples to this specific domain.`;
     }
 
-    // Add conversation state context
     const userMessageCount = conversation.filter(m => m.role === "user").length;
-    systemWithContext += `\n\n## CONVERSATION STATE
-- This is user message #${userMessageCount}
-- If message count < 3: Focus on CLARIFYING their intent and approach
-- If message count >= 3 and < 5: Can start discussing audience profiles IF approach is clear
-- If message count >= 5: Should be moving toward summary
-
-IMPORTANT: Do NOT rush. Take time to understand before proposing audience profiles.`;
 
     // Add research data context if available
     if (researchData && phase === "research") {
@@ -708,14 +616,27 @@ ${researchReport.insights?.slice(0, 5).map((insight, i) => `${i + 1}. ${insight}
       systemWithContext += solutionContext;
     }
 
-    const message = (
-      await callModelText({
+    let discovery: DiscoveryState | undefined;
+    let message: string;
+    if (phase === "ideation" || (phase === "research" && !researchReport && !researchInProgress)) {
+      const response = await callModelConversationJson({
         modelId,
-        system: systemWithContext,
+        system: DISCOVERY_PROMPT + SAVE_DOCUMENT_PROMPT +
+          `\n\nJSON RESPONSE SCHEMA:\n${JSON.stringify(DISCOVERY_REPLY_SCHEMA)}` +
+          `\n\nCURRENT CONTEXT (latest user corrections take precedence):\n${JSON.stringify({ topic, discovery: previousDiscovery })}`,
         messages: conversation,
         temperature: 0.7,
-      })
-    ).trim();
+        schemaName: "discovery_reply",
+        schema: DISCOVERY_REPLY_SCHEMA,
+        decode: isDiscoveryReply,
+      });
+      message = response.message.trim();
+      discovery = response.discovery;
+    } else {
+      message = (await callModelText({
+        modelId, system: systemWithContext, messages: conversation, temperature: 0.7,
+      })).trim();
+    }
 
     const resolved = resolveChatDocuments({
       userMessage: lastUserMessageText(conversation),
@@ -726,65 +647,18 @@ ${researchReport.insights?.slice(0, 5).map((insight, i) => `${i + 1}. ${insight}
         ? resolved.documentUpdates
         : extractDocumentUpdates(resolved.message, phase);
 
-    // Determine next step
-    const nextStep = determineNextStep(message, phase);
-
-    // Determine if we should transition to research phase. The coach proposes
-    // research with a phrase containing one of the trigger patterns below; the
-    // user then confirms with a short affirmative. Both EN and FR are
-    // supported so the language-matching coach prompt works end-to-end.
-    let nextPhase: string | null = null;
-    if (phase === "ideation") {
-      const researchProposalPatterns = [
-        "ready to start the research",
-        "ready for me to run this research",
-        "ready to run this research",
-        "prêt à lancer la recherche",
-        "pret a lancer la recherche",
-        "prête à lancer la recherche",
-        "lancer la recherche maintenant",
-      ];
-      const userConfirmPatterns = [
-        // English
-        "yes", "yep", "sure", "ok", "okay", "go", "let's go", "let's", "start", "do it",
-        // French
-        "oui", "ouais", "vas-y", "vas y", "lance", "go ahead", "on y va", "c'est parti", "c est parti", "fonce", "ok ça marche", "d'accord", "daccord",
-      ];
-
-      const messageLower = message.toLowerCase();
-      const matchesResearchProposal = researchProposalPatterns.some((p) =>
-        messageLower.includes(p),
-      );
-
-      // Check if the AI is proposing research in this turn
-      if (matchesResearchProposal) {
-        nextPhase = "research_pending";
-      }
-
-      // Check if user just confirmed after the AI proposed research previously
-      const lastAssistantMessage =
-        conversation.filter((m) => m.role === "assistant").pop()?.content?.toLowerCase() || "";
-      const lastUserMessage =
-        conversation.filter((m) => m.role === "user").pop()?.content?.toLowerCase().trim() || "";
-
-      const previousAssistantProposed = researchProposalPatterns.some((p) =>
-        lastAssistantMessage.includes(p),
-      );
-      const userConfirmed = userConfirmPatterns.some((p) => {
-        // Match as a whole word/phrase to avoid "yes" matching "yesterday" etc.
-        const re = new RegExp(`\\b${p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i");
-        return re.test(lastUserMessage);
-      });
-
-      if (previousAssistantProposed && userConfirmed) {
-        nextPhase = "research";
-      }
-    }
+    const nextStep = discovery?.stage ?? determineNextStep(message, phase);
+    const nextPhase = discovery
+      ? discovery.stage === "clarifying"
+        ? (phase === "research" ? "ideation" : null)
+        : "research"
+      : null;
 
     return NextResponse.json({ 
       message: resolved.message, 
       nextStep, 
       nextPhase,
+      ...(discovery ? { discovery } : {}),
       documentUpdates,
       _debug: { version: API_VERSION, model: modelId, phase, userMessageCount }
     });

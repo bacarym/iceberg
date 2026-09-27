@@ -13,6 +13,7 @@ import { getSource } from "./sources";
 import {
   assertValidPlannedAgent,
   assertValidResearchRun,
+  getAgentSourceSelectionError,
 } from "./validation";
 
 export interface OrchestratorHooks {
@@ -28,22 +29,47 @@ function now(): string {
   return new Date().toISOString();
 }
 
-// Map an Apify source to an equivalent Tavily `site:` query for fallback.
-const FALLBACK_SITE_FILTER: Partial<Record<SourceId, string>> = {
-  "apify-reddit": "site:reddit.com",
-  "apify-twitter": "site:x.com OR site:twitter.com",
-  "apify-youtube": "site:youtube.com",
-  "apify-producthunt": "site:producthunt.com",
-  "apify-tiktok": "site:tiktok.com",
-  "hn-algolia": "site:news.ycombinator.com",
+const FALLBACK_DOMAINS: Partial<Record<SourceId, string[]>> = {
+  "apify-reddit": ["reddit.com"],
+  "apify-twitter": ["x.com", "twitter.com"],
+  "apify-youtube": ["youtube.com"],
+  "apify-producthunt": ["producthunt.com"],
+  "apify-tiktok": ["tiktok.com"],
+  "hn-algolia": ["news.ycombinator.com"],
 };
 
 function buildFallbackQuery(agent: PlannedAgent): string {
-  const siteFilter = FALLBACK_SITE_FILTER[agent.sourceId];
+  const siteFilter = FALLBACK_DOMAINS[agent.sourceId]
+    ?.map((domain) => `site:${domain}`).join(" OR ");
   // Strip original site: operators from the agent's query to avoid double-filtering,
   // then append our target site filter if the agent had one by convention.
   const cleaned = agent.query.replace(/\bsite:[^\s]+/gi, "").trim();
   return siteFilter ? `${cleaned} ${siteFilter}` : cleaned;
+}
+
+function restrictFallbackItems(
+  items: SourceItem[],
+  sourceId: SourceId,
+): SourceItem[] {
+  const domains = FALLBACK_DOMAINS[sourceId] ?? [];
+  return items.filter((item) => {
+    try {
+      const url = new URL(item.url);
+      return (
+        (url.protocol === "https:" || url.protocol === "http:") &&
+        domains.some((domain) =>
+          url.hostname === domain || url.hostname.endsWith(`.${domain}`),
+        )
+      );
+    } catch {
+      return false;
+    }
+  }).map((item) => {
+    // A search-wide answer may include evidence from results we just excluded.
+    const meta = { ...item.meta };
+    delete meta.tavilyAnswer;
+    return { ...item, meta: Object.keys(meta).length ? meta : undefined };
+  });
 }
 
 // Threshold below which we consider a primary fetch as "empty enough" to fall back.
@@ -151,6 +177,8 @@ export async function runSingleAgent(
 ): Promise<void> {
   normalizeRunBoundary(run);
   assertValidPlannedAgent(agent);
+  const selectionError = getAgentSourceSelectionError(agent, run);
+  if (selectionError) throw new Error(selectionError);
   if (isCancelled(run, signal)) return;
   agent.status = "running";
   if (!(await persistUnlessCancelled(run, signal))) return;
@@ -190,9 +218,12 @@ export async function runSingleAgent(
     warnings.push(`Primary source ${agent.sourceId} failed: ${primaryError.message}`);
   }
 
-  // 2. Auto-fallback to Tavily if primary is non-Tavily AND the primary was
-  //    either an error or returned too few items. Tavily itself never falls back.
+  // Explicit source selections require permission to use the web provider.
+  // Legacy runs retain their original fallback policy.
+  const fallbackAllowed = run.allowWebFallback === true ||
+    (run.allowedSources === undefined && run.allowWebFallback === undefined);
   const shouldFallback =
+    fallbackAllowed &&
     agent.sourceId !== "tavily" &&
     (primaryError !== undefined || items.length < EMPTY_FALLBACK_THRESHOLD);
 
@@ -206,8 +237,12 @@ export async function runSingleAgent(
         signal,
       });
       costUsd += fb.costUsd;
-      if (fb.items.length > items.length) {
-        items = fb.items;
+      const fallbackItems = restrictFallbackItems(fb.items, agent.sourceId);
+      if (fallbackItems.length < fb.items.length) {
+        warnings.push("Excluded web fallback results outside the selected platform.");
+      }
+      if (fallbackItems.length > items.length) {
+        items = fallbackItems;
         fallbackUsed = "tavily";
         if (agent.sourceId === "apify-tiktok") {
           tiktokSignalFacts = {
@@ -221,7 +256,7 @@ export async function runSingleAgent(
             evidenceLevel: "insufficient",
           };
         }
-        warnings.push(`Fell back to Tavily (${fb.items.length} items)`);
+        warnings.push(`Fell back to Tavily (${fallbackItems.length} items)`);
       } else {
         warnings.push("Tavily fallback also returned no items");
       }

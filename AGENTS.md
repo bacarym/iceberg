@@ -1,7 +1,7 @@
 # Agent Handoff — Iceberg
 
 > **Entry point for any AI agent resuming work on this repo.** Read this first.
-> Last updated: 2026-08-21 (Research model selection, Apify resilience, and deep TikTok Signal Intelligence implemented locally).
+> Last updated: 2026-09-27 (Adaptive discovery and explicit research source selection implemented locally).
 
 ---
 
@@ -17,7 +17,28 @@ No auth, no backend — single-user / small-team localStorage-based.
 
 ---
 
-## Current state (snapshot 2026-08-21)
+## Latest local work (2026-09-27)
+
+Branch `fix/adaptive-discovery` replaces mandatory qualification turns with a
+structured discovery state: clarify only when needed, then choose sources and
+prepare the existing research plan. Collection still requires explicit launch.
+Corrections in chat update the current brief and invalidate obsolete plans.
+
+`Project.discovery` is optional for old projects. New runs persist `allowedSources`
+and `allowWebFallback`; the planner, start/add/rerun validation, and orchestrator
+enforce that selection. Web fallback defaults to disabled for selected-source
+runs and stays on the chosen platform when enabled. Legacy runs without those
+fields retain their old behavior. TikTok remains deep-only with one agent.
+
+Design and delivery notes: `docs/superpowers/specs/2026-09-27-adaptive-discovery-design.md`.
+Implementation plan: `docs/superpowers/plans/2026-09-27-adaptive-discovery.md`.
+Verified locally: 68 test files / 741 tests, TypeScript, production build, changed-file lint.
+Independent spec and quality reviews approved. Active runs resume after project
+switches; cancelled/failed runs persist their terminal state and failed reports
+are not published. Polling recovery waits for confirmed cancellation.
+No remote publication or live provider/browser verification performed.
+
+## Previous state (snapshot 2026-08-21)
 
 **All green:**
 

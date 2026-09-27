@@ -14,6 +14,8 @@ import {
 import { generateId } from "@/lib/utils";
 import { productSpecToDocumentText } from "@/lib/format-document-content";
 import { shouldRejectIdeationWelcome } from "@/lib/ideation-welcome";
+import { isDiscoveryState } from "@/lib/discovery";
+import type { DiscoveryState } from "@/types";
 import type { Project, Phase, Message, Document, DocumentSection, DocumentContent, ResearchReport, ResearchProblem, SolutionState, ProductSpec, AgentDefinition } from "@/types";
 
 type ChatErrorKind = "welcome" | "message";
@@ -59,6 +61,7 @@ interface ProjectState {
   // Phase Actions
   setPhase: (phase: Phase) => void;
   setTopic: (topic: string) => void;
+  setDiscoveryForProject: (projectId: string, discovery: DiscoveryState) => void;
   completePhase: (phase: Phase) => void;
   
   // Message Actions
@@ -272,7 +275,11 @@ function applyDocumentUpdates(
 
 function moveProjectToPhase(project: Project, phase: Phase): Project {
   const phases = { ...project.phases };
-  if (phase === "research") {
+  if (phase === "ideation") {
+    phases.ideation = "current";
+    phases.research = "locked";
+    phases.solution = "locked";
+  } else if (phase === "research") {
     phases.ideation = "completed";
     phases.research = "current";
   } else if (phase === "solution") {
@@ -449,6 +456,15 @@ export const useProjectStore = create<ProjectState>()(
       },
 
       setTopic: (topic) => set({ topic }),
+
+      setDiscoveryForProject: (projectId, discovery) => {
+        if (!isDiscoveryState(discovery)) return;
+        set((state) => ({
+          projects: state.projects.map((project) => project.id === projectId
+            ? { ...project, discovery, updatedAt: new Date() }
+            : project),
+        }));
+      },
 
       sendWelcomeMessage: async () => {
         const { getCurrentProject, setLoading, topic } = get();
@@ -918,12 +934,17 @@ export const useProjectStore = create<ProjectState>()(
                 phase: requestPhase,
                 selectedProblem: selectedProblem || undefined,
                 researchReport: researchReportForApi,
+                discovery: requestProject.discovery,
+                researchInProgress: requestProject.researchRuns?.some((run) => run.status === "running") ?? false,
                 modelId: requestModelId,
               }),
             });
 
             if (!res.ok) throw new Error("LLM message failed");
             const data = await res.json();
+            if (data.discovery !== undefined && !isDiscoveryState(data.discovery)) {
+              throw new Error("Invalid discovery state");
+            }
             set((state) => {
               let openedTitle: string | null = null;
               const projects = state.projects.map((candidate) => {
@@ -955,8 +976,13 @@ export const useProjectStore = create<ProjectState>()(
                 );
                 nextProject = saved.project;
                 openedTitle = saved.openedTitle;
+                if (data.discovery) {
+                  nextProject = { ...nextProject, discovery: data.discovery };
+                }
                 if (data.nextPhase === "research") {
                   nextProject = moveProjectToPhase(nextProject, "research");
+                } else if (data.nextPhase === "ideation" && data.discovery?.stage === "clarifying") {
+                  nextProject = moveProjectToPhase(nextProject, "ideation");
                 }
                 return nextProject;
               });
@@ -1110,11 +1136,9 @@ export const useProjectStore = create<ProjectState>()(
       },
 
       createResearchRun: (run) => {
-        const { currentProjectId } = get();
-        if (!currentProjectId) return;
         set((state) => ({
           projects: state.projects.map((p) => {
-            if (p.id !== currentProjectId) return p;
+            if (p.id !== run.projectId) return p;
             const runs = p.researchRuns ?? [];
             return {
               ...p,
@@ -1126,11 +1150,9 @@ export const useProjectStore = create<ProjectState>()(
       },
 
       updateResearchRun: (runId, patch) => {
-        const { currentProjectId } = get();
-        if (!currentProjectId) return;
         set((state) => ({
           projects: state.projects.map((p) => {
-            if (p.id !== currentProjectId) return p;
+            if (!p.researchRuns?.some((run) => run.id === runId)) return p;
             const runs = (p.researchRuns ?? []).map((r) =>
               r.id === runId ? { ...r, ...patch } : r,
             );
@@ -1138,7 +1160,9 @@ export const useProjectStore = create<ProjectState>()(
             return {
               ...p,
               researchRuns: runs,
-              researchReport: latest?.report ?? p.researchReport,
+              researchReport: latest?.status === "done" || latest?.status === "partial"
+                ? latest.report ?? p.researchReport
+                : p.researchReport,
               updatedAt: new Date(),
             };
           }),

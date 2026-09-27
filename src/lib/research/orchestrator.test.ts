@@ -184,6 +184,55 @@ describe("orchestrator.runPlan", () => {
     rmSync(tmp, { recursive: true, force: true });
   });
 
+  it.each([undefined, false])("never falls back for selected sources without permission (%s)", async (allowWebFallback) => {
+    const primary = vi.fn().mockRejectedValue(new Error("selected source unavailable"));
+    const fallback = vi.fn().mockResolvedValue({ items: [], costUsd: 0.01, warnings: [], durationMs: 1 });
+    registerSource({ id: "apify-reddit", displayName: "Reddit", estimateCost: () => 0, fetch: primary });
+    registerSource({ id: "tavily", displayName: "Web", estimateCost: () => 0, fetch: fallback });
+    const run: ResearchRun = { ...makeRun(), allowedSources: ["apify-reddit"], allowWebFallback };
+    await runSingleAgent(run, run.agents[0], { analyzeAgent: vi.fn(), synthesize: vi.fn() });
+    expect(primary).toHaveBeenCalledOnce();
+    expect(fallback).not.toHaveBeenCalled();
+    expect(run.agents[0].status).toBe("error");
+    expect(run.agents[0].result?.error).toBe("selected source unavailable");
+  });
+
+  it("filters an authorized fallback to the chosen platform using actual URLs", async () => {
+    const urls = [
+      "https://www.reddit.com/r/apps/comments/1",
+      "https://old.reddit.com/r/apps/comments/2",
+      "https://example.org/reddit.com/thread",
+      "https://reddit.com.evil.org/thread",
+      "https://evilreddit.com/thread",
+      "https://reddit.com@evil.org/thread",
+      "not a url",
+    ];
+    const fallbackItems: SourceItem[] = urls.map((url) => ({
+      title: "Thread", url, content: "evidence", domain: "reddit.com", sourceId: "tavily",
+      meta: { tavilyAnswer: "A broad summary including unselected sources." },
+    }));
+    registerSource({ id: "apify-reddit", displayName: "Reddit", estimateCost: () => 0,
+      fetch: vi.fn().mockResolvedValue({ items: [], costUsd: 0, warnings: [], durationMs: 1 }) });
+    const fallback = vi.fn().mockResolvedValue({ items: fallbackItems, costUsd: 0.01, warnings: [], durationMs: 1 });
+    registerSource({ id: "tavily", displayName: "Web", estimateCost: () => 0, fetch: fallback });
+    const run: ResearchRun = { ...makeRun(), allowedSources: ["apify-reddit"], allowWebFallback: true };
+    const analyze = vi.fn();
+    await runSingleAgent(run, run.agents[0], { analyzeAgent: analyze, synthesize: vi.fn() });
+    expect(run.agents[0].result?.items.map((item) => item.url)).toEqual(urls.slice(0, 2));
+    expect(run.agents[0].result?.items.every((item) => !item.meta?.tavilyAnswer)).toBe(true);
+    expect(run.agents[0].result?.fallbackUsed).toBe("tavily");
+    expect(analyze.mock.calls[0][1]).toHaveLength(2);
+    expect(fallback.mock.calls[0][0].query).toContain("site:reddit.com");
+  });
+
+  it("rejects a run outside its selected sources before fetching", async () => {
+    const fetchSource = vi.fn();
+    registerSource({ id: "apify-reddit", displayName: "Reddit", estimateCost: () => 0, fetch: fetchSource });
+    const run: ResearchRun = { ...makeRun(), allowedSources: ["hn-algolia"] };
+    await expect(runPlan(run, { analyzeAgent: vi.fn(), synthesize: vi.fn() })).rejects.toThrow(/selected sources/i);
+    expect(fetchSource).not.toHaveBeenCalled();
+  });
+
   it("auto-falls back to Tavily when primary returns zero items", async () => {
     const tavilyItems: SourceItem[] = [
       {
@@ -500,6 +549,15 @@ describe("orchestrator.runSingleAgent", () => {
     tmp = mkdtempSync(join(tmpdir(), "orch-one-"));
     configureRunStore({ dir: tmp });
     resetRegistry();
+  });
+
+  it("rejects a standalone agent outside the run selection before fetching", async () => {
+    const fetchSource = vi.fn();
+    registerSource({ id: "tavily", displayName: "Web", estimateCost: () => 0, fetch: fetchSource });
+    const run: ResearchRun = { ...makeRun(), allowedSources: ["apify-reddit"] };
+    const external = { ...run.agents[0], id: "outside", sourceId: "tavily" as const, agentDefId: "generic-web" };
+    await expect(runSingleAgent(run, external, { analyzeAgent: vi.fn(), synthesize: vi.fn() })).rejects.toThrow(/selected sources/i);
+    expect(fetchSource).not.toHaveBeenCalled();
   });
 
   it("updates only the targeted agent and leaves siblings untouched", async () => {

@@ -12,7 +12,9 @@ import {
   isNonEmptyString,
   isRecord,
   isResearchMode,
+  getSourceSelectionValidationError,
 } from "@/lib/research/validation";
+import type { SourceId } from "@/types";
 
 export async function POST(req: NextRequest) {
   void maybeCleanup();
@@ -57,6 +59,15 @@ export async function POST(req: NextRequest) {
         { status: 400 },
       );
     }
+    const mode = body.mode ?? "deep";
+    const selectionError = getSourceSelectionValidationError(
+      body.allowedSources,
+      body.allowWebFallback,
+      mode,
+    );
+    if (selectionError) {
+      return NextResponse.json({ error: selectionError }, { status: 400 });
+    }
     const modelId = resolveAppModelIdStrict(body.modelId);
     const parsedImages = parseRequestImages(body.images);
     if (!parsedImages.ok) {
@@ -70,7 +81,11 @@ export async function POST(req: NextRequest) {
       projectId: body.projectId,
       topic: body.topic,
       context: body.context as string | undefined,
-      mode: body.mode ?? "deep",
+      mode,
+      allowedSources: body.allowedSources as SourceId[] | undefined,
+      allowWebFallback:
+        (body.allowWebFallback as boolean | undefined) ??
+        (body.allowedSources === undefined ? undefined : false),
       modelId,
       images: parsedImages.images,
     });
