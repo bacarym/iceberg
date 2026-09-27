@@ -31,7 +31,8 @@ New research requests carry `allowedSources` and `allowWebFallback`. Legacy requ
 - [x] Adaptive coaching: first add route tests for clarification, choosing sources, approved sources, negative reply and invalid model state. Extend the existing JSON model call to accept conversational messages/images. Remove mandatory turn counts and text-trigger navigation. Owner: primary agent. Files: `src/lib/llm/client*`, new `src/lib/discovery*`, `src/app/api/chat/*`.
 - [x] Persistence and source choice: test project-specific persistence and source form submission. Add `Project.discovery`, store actions, source picker using existing workspace styles and source icons, and wire current brief/selection into plan generation. Keep existing explicit launch. Owner: primary agent. Files: `src/types/index.ts`, `src/store/`, `src/components/chat/`.
 - [x] Review: independently check approved behavior against the spec, then review code for regressions and source bypasses. Resolve findings. Both reviews approved; fixes cover obsolete plans, clarification locks, terminal state persistence, cancellation confirmation, and resuming active research after a project switch.
-- [x] Verification: targeted regressions, `npm test` (68 files / 741 tests), TypeScript, `npm run build`, and lint on changed files pass. Browser checks were blocked by an unavailable administrator security check; no workaround used. No local provider keys: model and source calls were mocked.
+- [x] Initial-request regression: submit the Dashboard exploration text as the first message, including old projects containing only the stock welcome. Persist the submission guard, identify generated placeholders, preserve user quotes, and cover retries/duplicate effects.
+- [x] Verification: targeted regressions, `npm test` (68 files / 748 tests; opt-in live test skipped), TypeScript, `npm run build`, and lint on changed files pass. Browser checks were blocked by an unavailable administrator security check; no workaround used. A separate real-provider test confirmed the initial US request, Reddit-only/no-fallback selection, a France correction, a constrained draft plan, and clarification for a vague request (5 real API calls). It did not launch collection or access a browser. See `docs/qa/2026-09-27-discovery-start.md`.
 
 ## Behavioral cases
 
@@ -48,6 +49,7 @@ New research requests carry `allowedSources` and `allowWebFallback`. Legacy requ
 11. Returning to clarification locks the research phase and hides source confirmation until the scope is clear again.
 12. Failed/cancelled runs are persisted as terminal; failed reports are not published. A polling error cannot return to planning until cancellation is confirmed or the real terminal state is recovered.
 13. Returning to a project resumes its active run; delayed run updates target their originating project.
+14. Dashboard text reaches discovery as a user message; old stock-welcome projects recover, missing URL placeholders do not send a fake request, and initial errors require an explicit retry.
 
 ## Delivery
 

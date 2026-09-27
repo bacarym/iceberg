@@ -1,7 +1,7 @@
 # Iceberg — cadrage adaptatif avant le parcours de recherche
 
 Date : 27 septembre 2026
-Statut : design approuvé par Bacary, implémenté et vérifié localement sur `fix/adaptive-discovery`.
+Statut : design approuvé par Bacary, implémenté localement sur `fix/adaptive-discovery` ; vérification du navigateur bloquée.
 
 ## Objectif
 
@@ -42,6 +42,16 @@ Base examinée : commit `7bb855e`, copie locale de `main`.
 
 La réponse exacte affichée en production n'a pas pu être lue : le contrôle de
 sécurité du navigateur a refusé l'accès. Le diagnostic ci-dessus vient du code.
+
+La capture locale fournie ensuite a révélé un second problème : le formulaire
+du Dashboard enregistrait la demande uniquement comme nom de projet. La page
+envoyait un historique vide à `/api/chat`, qui renvoyait l'accueil anglais fixe.
+Le nouveau cadrage ne recevait donc jamais le texte initial. La correction
+transmet ce texte comme premier message et reprend les anciens projets dont le
+seul message est cet accueil. `initialRequestSent` empêche les doubles envois et
+les relances automatiques après erreur. `isPlaceholder` distingue les noms
+automatiques des vraies demandes saisies. Un message utilisateur citant l'ancien
+accueil reste visible.
 
 ## Parcours cible
 
@@ -162,6 +172,8 @@ refonte de la phase Solution n'est nécessaire pour cette première correction.
 ## Critères d'acceptation
 
 - Une demande claire passe au choix des sources sans quota de questions.
+- La demande saisie lors de la création devient le premier message ; un ancien
+  projet contenant seulement l'accueil fixe peut reprendre depuis cette demande.
 - Une demande ambiguë reçoit les questions utiles avant le choix des sources.
 - Le message de Bacary conserve US, cinq pistes, simplicité et concurrence
   acceptable ; toute question supplémentaire porte sur une ambiguïté réelle.
@@ -175,19 +187,25 @@ refonte de la phase Solution n'est nécessaire pour cette première correction.
 - Les images, documents, projets existants et modèles sélectionnés restent compatibles.
 - Tests ciblés sur les transitions, choix de sources, génération et exécution,
   puis tests du projet, vérification des types et compilation.
-- Un essai réel du modèle et des connecteurs est distingué des tests simulés.
-  Les clés nécessaires ne sont pas configurées dans cette copie locale à ce stade.
+- Un essai réel du modèle, un essai des connecteurs de collecte et un essai dans
+  le navigateur sont distingués des tests simulés et les uns des autres.
 
 ## État de livraison
 
 Le cadrage adaptatif, la sélection des sources, leur application jusqu'à la
 synthèse et l'invalidation des plans après correction sont implémentés localement.
-Les revues indépendantes de conformité et de qualité ont été validées. Les 741
+Les revues indépendantes de conformité et de qualité ont été validées. Les 748
 tests du projet, la vérification des types, la compilation et le contrôle de style
 des fichiers modifiés passent. Les tests couvrent aussi les changements de projet,
 la reprise d'une recherche active et les annulations confirmées ou échouées.
 
-Aucun changement n'a été publié sur GitHub ou Railway. Les fournisseurs ont été
-simulés dans les tests : aucune clé locale n'est configurée pour un essai réel.
-Le contrôle de sécurité du navigateur étant indisponible, la vérification visuelle
-locale et la lecture de la conversation de production n'ont pas pu être réalisées.
+Aucun changement n'a été publié sur GitHub ou Railway. La suite normale simule
+les fournisseurs et ignore le test réel, qui doit être lancé explicitement.
+Les clés locales ont été configurées dans `.env.local`, privé et ignoré par Git.
+Le dernier essai réel de cinq appels au modèle a confirmé la demande US,
+le choix Reddit uniquement, sa conservation après une correction vers la France,
+puis la génération d'un plan limité à Reddit. Une demande vague distincte a reçu
+une question de cadrage et est restée en phase Discover. Aucune collecte n'a été
+lancée. Résultats et extraits réels : `docs/qa/2026-09-27-discovery-start.md`.
+Le contrôle de sécurité du navigateur étant indisponible, le parcours visuel
+local et la conversation de production restent non vérifiés.

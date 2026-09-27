@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useProjectStore } from "./project-store";
 import type { DiscoveryState, ResearchRun, ResearchReport } from "@/types";
+import { IDEATION_WELCOME_MARKER } from "@/lib/ideation-welcome";
 
 const choosing: DiscoveryState = {
   stage: "choosing_sources", brief: "Cinq apps simples aux US",
@@ -13,6 +14,46 @@ describe("discovery persistence", () => {
       isLoading: false, topic: "", chatErrorsByProject: {} });
   });
   afterEach(() => { vi.unstubAllGlobals(); });
+
+  it.each([false, true])("sends the initial topic once, including a project stuck at the welcome: %s", async (hasOldWelcome) => {
+    const prompt = "Trouve moi des problèmes émergents, au moins 5 idées d’apps simples pour le marché US, avec une concurrence pas trop saturée.";
+    useProjectStore.getState().createProject(prompt);
+    if (hasOldWelcome) {
+      useProjectStore.getState().addMessage("assistant", IDEATION_WELCOME_MARKER);
+      useProjectStore.setState({ welcomeSent: true });
+    }
+    const provider = vi.fn().mockResolvedValue(Response.json({
+      message: "Où veux-tu chercher ?", discovery: choosing, nextPhase: "research", documentUpdates: [],
+    }));
+    vi.stubGlobal("fetch", provider);
+    await Promise.all([
+      useProjectStore.getState().startDiscovery(),
+      useProjectStore.getState().startDiscovery(),
+    ]);
+    expect(provider).toHaveBeenCalledTimes(1);
+    const request = JSON.parse(provider.mock.calls[0][1].body);
+    expect(request.messages.at(-1)).toMatchObject({ role: "user", content: prompt });
+    const project = useProjectStore.getState().getCurrentProject();
+    expect(project?.initialRequestSent).toBe(true);
+    expect(project?.messages.filter(m => m.role === "user")).toHaveLength(1);
+    expect(project?.discovery?.stage).toBe("choosing_sources");
+  });
+
+  it("does not auto-submit again after an initial failure or while preparing a manual retry", async () => {
+    useProjectStore.getState().createProject("Five simple US apps");
+    const provider = vi.fn().mockResolvedValue(Response.json({ error: "Unavailable" }, { status: 503 }));
+    vi.stubGlobal("fetch", provider);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await useProjectStore.getState().startDiscovery();
+      const draft = useProjectStore.getState().prepareChatRetry();
+      expect(draft?.content).toBe("Five simple US apps");
+      await useProjectStore.getState().startDiscovery();
+      expect(provider).toHaveBeenCalledTimes(1);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
 
   it("persists source choice on the originating project and forwards it on the next turn", async () => {
     const a = useProjectStore.getState().createProject("A");

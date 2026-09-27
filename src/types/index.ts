@@ -153,6 +153,8 @@ export interface Project {
   phases: Record<Phase, PhaseStatus>;
   document: Document;
   messages: Message[];
+  initialRequestSent?: boolean;
+  isPlaceholder?: boolean;
   discovery?: DiscoveryState;
   researchReport?: ResearchReport; // DEPRECATED v2 — derived from researchRuns[latest].report
   researchRuns?: ResearchRun[]; // v2: multiple research runs per project

@@ -12,6 +12,7 @@ import { Sidebar } from "@/components/sidebar/sidebar";
 import { ChatPanel } from "@/components/chat/chat-panel";
 import { DocumentPanel } from "@/components/document/document-panel";
 import { useProjectStore } from "@/store/project-store";
+import { getInitialDiscoveryRequest } from "@/lib/ideation-welcome";
 import { Icons } from "@/components/ui/icons";
 import {
   resolveAppModelIdStrict,
@@ -100,7 +101,7 @@ export default function AppPage() {
     getCurrentProject,
     createProject,
     loadProject,
-    sendWelcomeMessage,
+    startDiscovery,
     setPhase,
     processUserMessage,
     isLoading,
@@ -221,7 +222,7 @@ export default function AppPage() {
       loadProject(projectId);
     } else {
       // Create new project with the ID from URL
-      const newId = createProject(`Project ${projectId.slice(0, 8)}`);
+      const newId = createProject(`Project ${projectId.slice(0, 8)}`, undefined, { isPlaceholder: true });
       // If URL ID doesn't match created ID, redirect to the new project
       if (newId !== projectId) {
         router.replace(`/app/${newId}`);
@@ -229,24 +230,24 @@ export default function AppPage() {
     }
   }, [mounted, hasHydrated, projectId, projects, loadProject, createProject, router]);
 
-  // Send welcome message only once after project is loaded
+  // Treat the submitted exploration text as the first request, including older
+  // projects that only received the stock welcome.
   useEffect(() => {
     if (
       !mounted ||
       !hasHydrated ||
       !project ||
-      welcomeSent ||
       currentProjectId !== projectId ||
-      project.currentPhase !== "ideation" ||
-      project.messages.length > 0
+      project.currentPhase !== "ideation"
     ) {
       return;
     }
+    if (!getInitialDiscoveryRequest(project) && (welcomeSent || project.messages.length > 0)) return;
     const timer = setTimeout(() => {
-      sendWelcomeMessage();
+      void startDiscovery();
     }, 300);
     return () => clearTimeout(timer);
-  }, [mounted, hasHydrated, project, welcomeSent, sendWelcomeMessage, currentProjectId, projectId]);
+  }, [mounted, hasHydrated, project, welcomeSent, startDiscovery, currentProjectId, projectId]);
 
   // Send solution phase welcome message when entering solution phase
   useEffect(() => {

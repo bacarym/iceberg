@@ -1,7 +1,7 @@
 # Agent Handoff — Iceberg
 
 > **Entry point for any AI agent resuming work on this repo.** Read this first.
-> Last updated: 2026-09-27 (Adaptive discovery and explicit research source selection implemented locally).
+> Last updated: 2026-09-27 (Adaptive discovery and initial-request recovery tested locally; browser verification blocked).
 
 ---
 
@@ -32,11 +32,25 @@ fields retain their old behavior. TikTok remains deep-only with one agent.
 
 Design and delivery notes: `docs/superpowers/specs/2026-09-27-adaptive-discovery-design.md`.
 Implementation plan: `docs/superpowers/plans/2026-09-27-adaptive-discovery.md`.
-Verified locally: 68 test files / 741 tests, TypeScript, production build, changed-file lint.
+The Dashboard exploration text now becomes the first user message. Old projects
+containing only the stock welcome recover from their title; `initialRequestSent`
+prevents duplicate submissions/retries and `isPlaceholder` marks automatic URL
+fallback names. User messages quoting the old welcome remain visible.
+
+Verified locally: 68 test files / 748 tests, TypeScript, production build, changed-file lint.
 Independent spec and quality reviews approved. Active runs resume after project
 switches; cancelled/failed runs persist their terminal state and failed reports
 are not published. Polling recovery waits for confirmed cancellation.
-No remote publication or live provider/browser verification performed.
+The opt-in `src/app/api/chat/discovery.live.test.ts` is skipped in the normal suite.
+A separate real-provider test confirmed the US request, Reddit-only selection
+without web fallback, a France correction, a draft plan constrained to Reddit,
+and clarification for a vague request (5 real API calls in the final run).
+It executes the chat handler in-process and makes genuine OpenAI requests; it
+does not test a browser or launch collection. Evidence is saved locally to the
+gitignored `qa-reports/live-discovery.json`; keys are in private, gitignored
+`.env.local`. No remote publication. Browser access is denied because an
+administrator security check is unavailable; do not bypass that restriction.
+Exact results and response excerpts: `docs/qa/2026-09-27-discovery-start.md`.
 
 ## Previous state (snapshot 2026-08-21)
 

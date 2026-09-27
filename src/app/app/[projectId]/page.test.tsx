@@ -49,6 +49,7 @@ const storeState = vi.hoisted(() => {
     createProject: vi.fn(),
     loadProject: vi.fn(),
     sendWelcomeMessage: vi.fn(),
+    startDiscovery: vi.fn(),
     setPhase: vi.fn(),
     processUserMessage: vi.fn(),
     isLoading: false,
@@ -129,6 +130,8 @@ describe("<AppPage> Solution welcome model forwarding", () => {
     storeState.projects = [storeState.project];
     storeState.currentProjectId = "project-1";
     storeState.addMessageToProject.mockClear();
+    storeState.startDiscovery.mockClear();
+    storeState.sendWelcomeMessage.mockClear();
     storeState.openDocumentSectionTitle = null;
     fetchMock = vi
       .fn()
@@ -156,6 +159,14 @@ describe("<AppPage> Solution welcome model forwarding", () => {
     expect(
       screen.getByTestId("workspace-document").parentElement?.className,
     ).toContain("workspace-panel-plain");
+  });
+
+  it("starts discovery from the submitted topic even when a previous welcome was already sent", async () => {
+    storeState.project.currentPhase = "ideation";
+    storeState.welcomeSent = true;
+    await renderAndFlushWelcome();
+    expect(storeState.startDiscovery).toHaveBeenCalledTimes(1);
+    expect(storeState.sendWelcomeMessage).not.toHaveBeenCalled();
   });
 
   it("opens notes as a full-screen sheet from the mobile bar", () => {

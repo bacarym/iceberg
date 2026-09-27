@@ -73,7 +73,7 @@ export default function DashboardPage() {
 
       const focusableElements = Array.from(
         newProjectDialogRef.current.querySelectorAll<HTMLElement>(
-          'button:not(:disabled), input:not(:disabled), [href], [tabindex]:not([tabindex="-1"])',
+          'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [href], [tabindex]:not([tabindex="-1"])',
         ),
       );
       const firstElement = focusableElements[0];
@@ -362,17 +362,25 @@ export default function DashboardPage() {
                 <label htmlFor="projectName" className="block text-sm font-medium text-fg mb-2">
                   What problem are you exploring?
                 </label>
-                <input
+                <textarea
                   id="projectName"
-                  type="text"
+                  rows={4}
                   value={newProjectName}
                   onChange={(e) => setNewProjectName(e.target.value)}
-                  placeholder="e.g., Meal planning for busy professionals"
+                  placeholder="Describe your request, target market and constraints…"
                   autoFocus
                   data-initial-focus
-                  className="dashboard-input"
-                  onKeyDown={(e) => e.key === "Enter" && handleCreateProject()}
+                  className="dashboard-input resize-y"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                      e.preventDefault();
+                      handleCreateProject();
+                    }
+                  }}
                 />
+                <p className="mt-2 text-xs leading-5 text-fg-muted">
+                  This will be your first message. The assistant will ask for details only when needed.
+                </p>
               </div>
 
               <div className="mb-6">

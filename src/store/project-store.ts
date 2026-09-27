@@ -13,7 +13,7 @@ import {
 } from "@/lib/chat-images";
 import { generateId } from "@/lib/utils";
 import { productSpecToDocumentText } from "@/lib/format-document-content";
-import { shouldRejectIdeationWelcome } from "@/lib/ideation-welcome";
+import { getInitialDiscoveryRequest, shouldRejectIdeationWelcome } from "@/lib/ideation-welcome";
 import { isDiscoveryState } from "@/lib/discovery";
 import type { DiscoveryState } from "@/types";
 import type { Project, Phase, Message, Document, DocumentSection, DocumentContent, ResearchReport, ResearchProblem, SolutionState, ProductSpec, AgentDefinition } from "@/types";
@@ -51,7 +51,7 @@ interface ProjectState {
   getCurrentProject: () => Project | null;
 
   // Project Actions
-  createProject: (name: string, modelId?: AppModelId) => string;
+  createProject: (name: string, modelId?: AppModelId, options?: { isPlaceholder?: boolean }) => string;
   importProject: (project: Project) => string;
   setProjectModel: (modelId: AppModelId) => void;
   getProjectModel: () => AppModelId;
@@ -68,6 +68,7 @@ interface ProjectState {
   addMessage: (role: Message["role"], content: string, metadata?: Message["metadata"]) => void;
   addMessageToProject: (projectId: string, role: Message["role"], content: string, metadata?: Message["metadata"]) => void;
   processUserMessage: (content: string, attachments?: MessageAttachment[]) => Promise<void>;
+  startDiscovery: () => Promise<void>;
   sendWelcomeMessage: () => Promise<void>;
   retryWelcomeMessage: () => Promise<void>;
   prepareChatRetry: () => ChatRetryDraft | null;
@@ -332,12 +333,13 @@ export const useProjectStore = create<ProjectState>()(
       },
 
       // Create a new project
-      createProject: (name, modelId) => {
+      createProject: (name, modelId, options) => {
         const initialPhase: Phase = "ideation";
         
         const newProject: Project = {
           id: generateId(),
           name,
+          isPlaceholder: options?.isPlaceholder ?? false,
           modelId: resolveAppModelIdStrict(modelId),
           currentPhase: initialPhase,
           phases: {
@@ -464,6 +466,26 @@ export const useProjectStore = create<ProjectState>()(
             ? { ...project, discovery, updatedAt: new Date() }
             : project),
         }));
+      },
+
+      startDiscovery: async () => {
+        const state = get();
+        const project = state.getCurrentProject();
+        if (!project || project.initialRequestSent || state.loadingProjectIds.includes(project.id)) return;
+        const request = getInitialDiscoveryRequest(project);
+        if (!request) {
+          await state.sendWelcomeMessage();
+          return;
+        }
+        // Persist before starting so reloads, duplicate effects and manual retries
+        // cannot submit the same initial request again.
+        set((current) => ({
+          welcomeSent: true,
+          projects: current.projects.map((candidate) => candidate.id === project.id
+            ? { ...candidate, initialRequestSent: true, updatedAt: new Date() }
+            : candidate),
+        }));
+        await get().processUserMessage(request);
       },
 
       sendWelcomeMessage: async () => {

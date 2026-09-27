@@ -4,6 +4,7 @@ import {
   isIdeationWelcomeText,
   shouldRejectIdeationWelcome,
   withoutStrayIdeationWelcomes,
+  getInitialDiscoveryRequest,
 } from "./ideation-welcome";
 
 const welcome =
@@ -73,5 +74,26 @@ describe("ideation welcome guards", () => {
       ),
     ).toHaveLength(1);
     expect(isIdeationWelcomeText(welcome)).toBe(true);
+  });
+
+  it("uses the entered project topic for an empty conversation or a stock welcome", () => {
+    const project = { name: "Trouve cinq idées d’apps simples aux US", currentPhase: "ideation" as const, messages: [] as Message[] };
+    expect(getInitialDiscoveryRequest(project)).toBe(project.name);
+    expect(getInitialDiscoveryRequest({ ...project, messages: [welcomeMessage] })).toBe(project.name);
+    expect(getInitialDiscoveryRequest({ ...project, initialRequestSent: true })).toBeNull();
+    expect(getInitialDiscoveryRequest({ ...project, messages: [userMessage] })).toBeNull();
+    expect(getInitialDiscoveryRequest({ ...project, name: "Project abc12345" })).toBeNull();
+    expect(getInitialDiscoveryRequest({ ...project, name: "Project new" })).toBeNull();
+    expect(getInitialDiscoveryRequest({ ...project, name: "Project project-", isPlaceholder: true })).toBeNull();
+    expect(getInitialDiscoveryRequest({ ...project, name: "Project new", isPlaceholder: false })).toBe("Project new");
+  });
+
+  it("hides the stock welcome once the initial request is in the Discover conversation", () => {
+    expect(withoutStrayIdeationWelcomes([welcomeMessage, userMessage], "ideation")).toEqual([userMessage]);
+  });
+
+  it("preserves a user's message quoting the old welcome", () => {
+    const quoted = { ...userMessage, content: `Why do you keep saying ${welcome}?` };
+    expect(withoutStrayIdeationWelcomes([quoted], "ideation")).toEqual([quoted]);
   });
 });
