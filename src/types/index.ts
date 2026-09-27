@@ -238,6 +238,9 @@ export type SourceId =
   | "apify-reddit"
   | "apify-twitter"
   | "apify-youtube"
+  | "app-store"
+  | "apify-meta-ads"
+  // Historical report identifiers; unavailable for new research.
   | "apify-producthunt"
   | "apify-tiktok"
   | "hn-algolia"

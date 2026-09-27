@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Icons } from "@/components/ui/icons";
 import { SourceIcon, sourceResultNoun } from "@/components/ui/source-icon";
 import { cn } from "@/lib/utils";
+import { limitSourceItems } from "@/lib/research/source-availability";
 import {
   RESEARCH_MAX_SOURCES,
   clampMaxSources,
@@ -177,7 +178,7 @@ export function ResearchThemeBoard({
         ) : (
           <p className="research-board-meta">
             {phase === "plan"
-              ? "How many results to collect from each source (1–1000)."
+              ? "Choose a result limit per source. App Store and Meta Ads: up to 50."
               : `${themes.length} themed agents`}
           </p>
         )}
@@ -218,14 +219,14 @@ export function ResearchThemeBoard({
                         <input
                           type="number"
                           min={1}
-                          max={RESEARCH_MAX_SOURCES}
+                          max={limitSourceItems(sourceKey(source), RESEARCH_MAX_SOURCES)}
                           value={source.maxItems}
                           aria-label={`${theme.title}: collect up to this many ${source.label} ${sourceResultNoun(sourceKey(source))}`}
                           onChange={(event) =>
                             onMaxItemsChange?.(
                               theme.id,
                               source.id,
-                              clampMaxSources(Number(event.target.value)),
+                              limitSourceItems(sourceKey(source), Number(event.target.value)),
                             )
                           }
                         />

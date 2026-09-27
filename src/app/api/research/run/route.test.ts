@@ -216,6 +216,25 @@ describe("POST /api/research/run model propagation", () => {
     expect(mocks.runPlan).not.toHaveBeenCalled();
   });
 
+  it.each(["hn-algolia", "apify-producthunt"] as const)("rejects retired %s at start, add and rerun boundaries", async (sourceId) => {
+    const retiredAgent = { ...agent, sourceId, agentDefId: sourceId === "hn-algolia" ? "hn-discussions" : "producthunt-launches" };
+    mocks.readRun.mockResolvedValue({ ...run, agents: [retiredAgent] });
+    const start = await POST(request({ action: "start", runId: run.id, payload: { run: { ...run, agents: [retiredAgent] } } }));
+    expect(start.status).toBe(400);
+    expect((await start.json()).error).toMatch(/no longer available/i);
+    mocks.readRun.mockResolvedValue({ ...run, agents: [retiredAgent], status: "done" });
+    const rerun = await POST(request({ action: "rerun-agent", runId: run.id, agentId: agent.id }));
+    expect(rerun.status).toBe(400);
+    expect((await rerun.json()).error).toMatch(/no longer available/i);
+    mocks.readRun.mockResolvedValue({ ...run, status: "done" });
+    const add = await POST(request({ action: "add-agent", runId: run.id, agent: { ...retiredAgent, id: "retired-added" } }));
+    expect(add.status).toBe(400);
+    expect((await add.json()).error).toMatch(/no longer available/i);
+    expect(mocks.writeRun).not.toHaveBeenCalled();
+    expect(mocks.runPlan).not.toHaveBeenCalled();
+    expect(mocks.runSingleAgent).not.toHaveBeenCalled();
+  });
+
   it("rejects an edited start agent outside the selected sources", async () => {
     const persisted: ResearchRun = { ...run, allowedSources: ["tavily"], allowWebFallback: false };
     mocks.readRun.mockResolvedValue(persisted);

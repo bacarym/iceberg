@@ -2,9 +2,9 @@ import { registerSource, resetRegistry } from "./index";
 import { createApifyRedditSource } from "./apify-reddit";
 import { createApifyTwitterSource } from "./apify-twitter";
 import { createApifyYouTubeSource } from "./apify-youtube";
-import { createApifyProductHuntSource } from "./apify-producthunt";
+import { createAppStoreSource } from "./app-store";
+import { createApifyMetaAdsSource } from "./apify-meta-ads";
 import { createApifyTikTokSource } from "./apify-tiktok";
-import { createHNAlgoliaSource } from "./hn-algolia";
 import { createTavilySource } from "./tavily";
 
 let bootstrapped = false;
@@ -14,9 +14,9 @@ export function bootstrapSources(): void {
   registerSource(createApifyRedditSource());
   registerSource(createApifyTwitterSource());
   registerSource(createApifyYouTubeSource());
-  registerSource(createApifyProductHuntSource());
+  registerSource(createAppStoreSource());
+  registerSource(createApifyMetaAdsSource());
   registerSource(createApifyTikTokSource());
-  registerSource(createHNAlgoliaSource());
   registerSource(createTavilySource());
   bootstrapped = true;
 }

@@ -21,6 +21,7 @@ import {
   startRunCancellationScope,
 } from "@/lib/research/run-cancellation";
 import { isValidTikTokQueryPlan } from "@/lib/research/tiktok-query-plan";
+import { getAgentAvailabilityError } from "@/lib/research/source-availability";
 import {
   getPlannedAgentValidationError,
   getAgentSourceSelectionError,
@@ -50,6 +51,8 @@ function validateRunAgents(run: ResearchRun): string | null {
   const agentIds = new Set<string>();
   let tiktokAgentCount = 0;
   for (const agent of run.agents) {
+    const availabilityError = getAgentAvailabilityError(agent);
+    if (availabilityError) return availabilityError;
     const selectionError = getAgentSourceSelectionError(agent, run);
     if (selectionError) return selectionError;
     if (agentIds.has(agent.id)) return "Research agent IDs must be unique.";

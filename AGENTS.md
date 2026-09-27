@@ -1,7 +1,7 @@
 # Agent Handoff — Iceberg
 
 > **Entry point for any AI agent resuming work on this repo.** Read this first.
-> Last updated: 2026-09-27 (Adaptive discovery and initial-request recovery tested locally; browser verification blocked).
+> Last updated: 2026-09-27 (App Store / Meta Ads research added locally; browser verification remains blocked).
 
 ---
 
@@ -10,7 +10,7 @@
 Internal product-discovery tool (Next.js 16, React 19, TypeScript, Tailwind 4, Zustand + localStorage, Gemini/OpenAI + Tavily/Apify). Helps founders find **problems worth solving** before building:
 
 1. **Discover** (ideation) — AI coach asks clarifying questions about a topic the user is curious about.
-2. **Validate** (research) — multi-source agent research (Reddit, Twitter/X, TikTok, YouTube, ProductHunt, HN, generic web) via Tavily + Apify. Generates a report with top problems, intensities, user quotes, actionable solutions.
+2. **Validate** (research) — multi-source agent research (Reddit, Twitter/X, TikTok, YouTube, App Store, Meta Ads, generic web) via Apple public endpoints, Tavily and Apify. Generates a report with top problems, intensities, user quotes, actionable solutions.
 3. **Solution** — 5-level guided methodology to design a product based on research findings. Ends with either a **Build Brief** (lean PRD, exportable as Markdown / PDF) or a **Scoping Mode** (MVP features → user stories with Given/When/Then acceptance criteria).
 
 No auth, no backend — single-user / small-team localStorage-based.
@@ -18,6 +18,44 @@ No auth, no backend — single-user / small-team localStorage-based.
 ---
 
 ## Latest local work (2026-09-27)
+
+Branch `feat/app-store-meta-research` replaces Hacker News and Product Hunt with
+App Store listings/reviews and Meta Ads offers (10 catalog methods, 7 active
+sources). Retired identifiers remain readable in old reports but cannot start,
+rerun or be added to research. Saved discovery choices containing a retired
+source return to source selection without automatically approving replacements.
+
+Market-source agents require an explicit ISO country from the current brief and
+short search terms. Each collects at most 50 items. Meta uses AppScout's provider
+`apify/facebook-ads-scraper`, with a $0.50 ceiling per actor run; public App Store
+search/reviews need no key. AppScout was used read-only; its Apify key was copied
+privately into ignored `.env.local`, preserving Iceberg's existing fallback key.
+`APIFY_META_ADS_ACTOR_ID` optionally overrides the Meta actor.
+
+Meta opts into a second read of the SAME finished Apify run after 10 seconds to
+confirm usage, because the first terminal response may contain preliminary costs.
+Failure to confirm yields an explicit estimate. A global cancellable timeout
+bounds start/status/dataset requests; remote cancellation is also bounded.
+Advertising/developer copy is kept separate from customer quotes. Collection
+warnings appear in the final report even if the model omits them.
+
+Design: `docs/superpowers/specs/2026-09-27-app-store-meta-research-design.md`.
+Plan: `docs/superpowers/plans/2026-09-27-app-store-meta-research.md`.
+Verification details: `docs/qa/2026-09-27-market-sources.md`.
+Verified: 835 normal-suite tests, TypeScript, changed-file lint and production
+build. Real provider evidence: 3 app listings, 5 reviews, 3 relevant Duolingo
+ads from 5 received (2 unrelated recommendations excluded), a France-only draft
+plan, and a generated report from 3 real model analyses plus synthesis. The
+report test reuses the captured provider data instead of buying another scrape.
+Google Play destinations are valid ad targets too; identity must match the exact
+package. Raw actor blocks/full descriptions are omitted from model excerpts to
+keep research input bounded; normalized metadata and destination links remain.
+The live provider suite is opt-in via `ICEBERG_LIVE_MARKET_SOURCES=1`; it includes
+one Meta run capped at $0.50 and saves ignored evidence under `qa-reports/`.
+Do not confuse these provider/handler tests with browser E2E validation.
+No push or production deployment has been performed for this branch.
+
+### Earlier adaptive discovery work
 
 Branch `fix/adaptive-discovery` replaces mandatory qualification turns with a
 structured discovery state: clarify only when needed, then choose sources and
@@ -214,7 +252,7 @@ npm run build            # prod build, ~7.6s
 #   APIFY_REDDIT_ACTOR_ID=...      (optional overrides per source)
 #   APIFY_TWITTER_ACTOR_ID=...
 #   APIFY_YOUTUBE_ACTOR_ID=...
-#   APIFY_PRODUCTHUNT_ACTOR_ID=...
+#   APIFY_META_ADS_ACTOR_ID=apify/facebook-ads-scraper
 #   APIFY_TIKTOK_ACTOR_ID=clockworks/tiktok-scraper
 #   APIFY_TIKTOK_ACTOR_BUILD=0.0.596
 ```

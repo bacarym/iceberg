@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { SourceIcon } from "@/components/ui/source-icon";
+import { isActiveSourceId } from "@/lib/research/source-availability";
 import type { DiscoveryState, SourceId } from "@/types";
 
 const SOURCES: Array<{ id: SourceId; name: string; en: string; fr: string }> = [
@@ -9,8 +10,8 @@ const SOURCES: Array<{ id: SourceId; name: string; en: string; fr: string }> = [
   { id: "apify-twitter", name: "X", en: "Recent complaints and discussions", fr: "Plaintes et discussions récentes" },
   { id: "apify-youtube", name: "YouTube", en: "Reviews and comments", fr: "Avis et commentaires" },
   { id: "apify-tiktok", name: "TikTok", en: "Emerging signals · deep research", fr: "Signaux émergents · recherche approfondie" },
-  { id: "apify-producthunt", name: "Product Hunt", en: "Existing products and competitors", fr: "Produits existants et concurrents" },
-  { id: "hn-algolia", name: "Hacker News", en: "Tech and professional discussions", fr: "Discussions tech et professionnelles" },
+  { id: "app-store", name: "App Store", en: "Competing apps and user reviews", fr: "Apps concurrentes et avis utilisateurs" },
+  { id: "apify-meta-ads", name: "Meta Ads", en: "Advertisers, offers and advertising messages", fr: "Annonceurs, offres et arguments publicitaires" },
   { id: "tavily", name: "Web", en: "Broader evidence and alternatives", fr: "Sources complémentaires et alternatives" },
 ];
 
@@ -21,7 +22,7 @@ export function ResearchSourcePicker({ discovery, french = false, disabled = fal
   onConfirm: (sources: SourceId[], allowWebFallback: boolean) => void;
 }) {
   const [selected, setSelected] = useState<SourceId[]>(
-    discovery.selectedSources.length ? discovery.selectedSources : discovery.recommendedSources,
+    (discovery.selectedSources.length ? discovery.selectedSources : discovery.recommendedSources).filter(isActiveSourceId),
   );
   const [fallback, setFallback] = useState(discovery.allowWebFallback);
   const title = french ? "Où veux-tu chercher ?" : "Where should we search?";

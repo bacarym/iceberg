@@ -105,6 +105,63 @@ describe("synthesizer", () => {
     expect(prompt).toMatch(/insufficient.*evidence|evidence.*insufficient/i);
   });
 
+  it.each(["apify-meta-ads", "app-store"] as const)("does not turn %s promotional copy into a user quote", async (sourceId) => {
+    const run = completedRun("gpt-5.6-luna");
+    const agent = { ...run.agents[0], sourceId, sourceParamsOverride: { method: "apps", country: "US" } };
+    mockOpenAiJson({ keyProblems: [], userQuotes: [{ text: "Our app saves you hours", url: "https://example.com", author: "Advertiser" }], patterns: ["Time-saving offer"], intensity: 2, summary: "Advertiser claim", tiktokInterpretation: null });
+    const result = await analyzeAgent(agent, agent.result!.items, "gpt-5.6-luna");
+    expect(result?.userQuotes).toEqual([]);
+  });
+
+  it.each(["apify-meta-ads", "app-store"] as const)("keeps %s promotional quotes out of the final report", async (sourceId) => {
+    const run = completedRun("gpt-5.6-luna");
+    run.agents[0].sourceId = sourceId;
+    run.agents[0].sourceParamsOverride = { method: "apps", country: "US" };
+    mockOpenAiJson({ title: "Visible offers", insights: [], topProblems: [{
+      problem: "Time management", intensity: 2, mentions: 1, evidence: "An advertiser promises time savings.",
+      quote: "Our app saves you hours", citedAgentIds: ["ag1"], citedUrls: ["https://example.com/pain"],
+    }] });
+    const result = await synthesize(run);
+    expect(result.topProblems[0].quote).toBeUndefined();
+    expect(result.report).not.toContain("> Our app saves you hours");
+  });
+
+  it("preserves a real App Store customer quote in the final report", async () => {
+    const run = completedRun("gpt-5.6-luna");
+    run.agents[0].sourceId = "app-store";
+    run.agents[0].sourceParamsOverride = { method: "reviews", country: "US" };
+    run.agents[0].result!.analysis!.userQuotes = [{ text: "The app loses my lists", url: "https://example.com/pain" }];
+    mockOpenAiJson({ title: "Customer feedback", insights: [], topProblems: [{
+      problem: "Lost lists", intensity: 4, mentions: 1, evidence: "A customer reports lost lists.",
+      quote: "The app loses my lists", citedAgentIds: ["ag1"], citedUrls: ["https://example.com/pain"],
+    }] });
+    expect((await synthesize(run)).topProblems[0].quote).toBe("The app loses my lists");
+  });
+
+  it("keeps partial collection warnings visible even if the model omits them", async () => {
+    const run = completedRun("gpt-5.6-luna");
+    run.agents[0].sourceId = "app-store";
+    run.agents[0].sourceParamsOverride = { method: "reviews", country: "FR" };
+    run.agents[0].result!.warnings = ["App Store reviews unavailable for app 123 (HTTP 503)"];
+    mockOpenAiJson({ title: "Available reviews", insights: [], topProblems: [] });
+    const report = await synthesize(run);
+    expect(report.report).toContain("App Store reviews unavailable for app 123 (HTTP 503)");
+    const requestBody = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(JSON.stringify(requestBody)).toContain("App Store reviews unavailable for app 123");
+  });
+
+  it("bounds market-source input without repeating raw payloads and full descriptions", async () => {
+    const agent = { ...completedRun("gpt-5.6-luna").agents[0], sourceId: "apify-meta-ads" as const };
+    mockOpenAiJson({ keyProblems: [], userQuotes: [], patterns: [], intensity: 1, summary: "Advertiser claim", tiktokInterpretation: null });
+    await analyzeAgent(agent, [{ title: "A real offer", url: "https://facebook.com/ads/library/?id=123", content: "An offer. ".repeat(2000), domain: "facebook.com", sourceId: "apify-meta-ads", meta: { landingUrl: "https://apps.apple.com/us/app/id123", raw: { payload: "RAW_SENTINEL".repeat(10000) }, description: "DESCRIPTION_SENTINEL".repeat(10000) } }], "gpt-5.6-luna");
+    const requestBody = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    const prompt = requestBody.input as string;
+    expect(prompt).not.toContain("RAW_SENTINEL");
+    expect(prompt).not.toContain("DESCRIPTION_SENTINEL");
+    expect(prompt).toContain("https://apps.apple.com/us/app/id123");
+    expect(prompt.length).toBeLessThan(10_000);
+  });
+
   it("analyzeAgent returns structured analysis for a few items", async () => {
     mockGeminiJson({
       keyProblems: ["Firmware bugs"],

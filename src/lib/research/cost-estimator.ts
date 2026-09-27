@@ -1,4 +1,5 @@
 import type { PlannedAgent, SourceId, ResearchRun } from "@/types";
+import { limitSourceItems } from "./source-availability";
 
 // Coarse cost and duration tables per source. Calibrated so "quick" mode (3 agents,
 // lower maxItems) stays under $0.30 and "deep" mode (6-8 agents, higher maxItems)
@@ -9,6 +10,8 @@ const COST_PER_ITEM_USD: Record<SourceId, number> = {
   "apify-reddit": 0.006,
   "apify-twitter": 0.003,
   "apify-youtube": 0.02,
+  "app-store": 0,
+  "apify-meta-ads": 0.0058,
   "apify-producthunt": 0.005,
   "apify-tiktok": 0,
   "hn-algolia": 0,
@@ -19,6 +22,8 @@ const BASE_DURATION_SEC: Record<SourceId, number> = {
   "apify-reddit": 25,
   "apify-twitter": 30,
   "apify-youtube": 60,
+  "app-store": 20,
+  "apify-meta-ads": 45,
   "apify-producthunt": 20,
   "apify-tiktok": 240,
   "hn-algolia": 3,
@@ -50,7 +55,7 @@ export function estimateAgentCost(
   if (agent.sourceId === "apify-tiktok") {
     return { agentId: agent.id, costUsd: 5, durationSec: 240 };
   }
-  const maxItems = maxItemsFor(agent, mode);
+  const maxItems = limitSourceItems(agent.sourceId, maxItemsFor(agent, mode));
   const costPerItem = COST_PER_ITEM_USD[agent.sourceId] ?? 0.005;
   const baseDuration = BASE_DURATION_SEC[agent.sourceId] ?? 20;
   // Duration grows sub-linearly with maxItems: we assume 50% of max adds a modest overhead.

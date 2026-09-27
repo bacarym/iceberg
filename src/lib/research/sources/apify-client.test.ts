@@ -111,6 +111,154 @@ describe("ApifyClient", () => {
     expect(startUrl.searchParams.get("maxTotalChargeUsd")).toBe("1.5");
   });
 
+  describe("optional final usage confirmation", () => {
+    const runId = "run_final_usage";
+    const items = [{ title: "actual ad" }];
+    let statusReads: number;
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      statusReads = 0;
+    });
+
+    afterEach(() => vi.useRealTimers());
+
+    function mockRun(recheck: (init?: RequestInit) => Promise<Response>) {
+      fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+        const path = new URL(url).pathname;
+        if (path.endsWith("/runs")) {
+          return Promise.resolve(new Response(JSON.stringify({ data: { id: runId, status: "READY" } }), { status: 201 }));
+        }
+        if (path.includes("/datasets/")) return Promise.resolve(new Response(JSON.stringify(items)));
+        statusReads++;
+        if (statusReads === 1) {
+          return Promise.resolve(new Response(JSON.stringify({ data: { id: runId, status: "SUCCEEDED", usageTotalUsd: 0, defaultDatasetId: "ds_final" } })));
+        }
+        return recheck(init);
+      });
+    }
+
+    const options = { pollIntervalMs: 1, timeoutMs: 30_000, confirmFinalUsage: true };
+
+    it("preserves data with unknown cost if settlement does not fit the deadline", async () => {
+      mockRun(async () => new Response("should not be read"));
+      const pending = new ApifyClient("fake-key").runActor("someone/actor", {}, { ...options, timeoutMs: 10_000 });
+      await vi.advanceTimersByTimeAsync(1);
+      const result = await pending;
+      expect(result.items).toEqual(items);
+      expect(result.usageTotalUsd).toBeUndefined();
+      expect(statusReads).toBe(1);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it.each(["start", "status", "items", "json"])("bounds a stalled %s request and remote abort to the deadline plus one second", async (stage) => {
+      fetchMock.mockImplementation((url: string) => {
+        const path = new URL(url).pathname;
+        if (path.endsWith("/abort")) return new Promise(() => undefined);
+        if (path.endsWith("/runs")) {
+          if (stage === "start") return new Promise(() => undefined);
+          return Promise.resolve(Response.json({ data: { id: runId, status: "READY" } }));
+        }
+        if (path.includes("/datasets/")) {
+          if (stage === "items") return new Promise(() => undefined);
+          return Promise.resolve(Response.json(items));
+        }
+        if (stage === "status") return new Promise(() => undefined);
+        if (stage === "json") return Promise.resolve({ ok: true, status: 200, json: () => new Promise(() => undefined) });
+        return Promise.resolve(Response.json({ data: { id: runId, status: "SUCCEEDED", defaultDatasetId: "ds_final" } }));
+      });
+      const outcome = new ApifyClient("fake-key").runActor("someone/actor", {}, { pollIntervalMs: 1, timeoutMs: 20 })
+        .then(value => ({ value, error: undefined }), error => ({ value: undefined, error }));
+      await vi.advanceTimersByTimeAsync(1_021);
+      expect((await outcome).error).toMatchObject({ message: expect.stringMatching(/timed out after 20ms/i) });
+      expect(fetchMock.mock.calls.filter(call => new URL(String(call[0])).pathname.endsWith("/runs"))).toHaveLength(1);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("rechecks the same succeeded run after ten seconds and replaces preliminary zero", async () => {
+      mockRun(async () => new Response(JSON.stringify({ data: { id: runId, status: "SUCCEEDED", usageTotalUsd: 0.029 } })));
+      const pending = new ApifyClient("fake-key").runActor("someone/actor", {}, options);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(statusReads).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      const result = await pending;
+
+      expect(statusReads).toBe(2);
+      expect(result.usageTotalUsd).toBe(0.029);
+      expect(result.items).toEqual(items);
+      expect(fetchMock.mock.calls.filter(call => call[1]?.method === "POST")).toHaveLength(1);
+      expect(fetchMock.mock.calls.filter(call => new URL(String(call[0])).pathname.includes("/actor-runs/"))
+        .every(call => new URL(String(call[0])).pathname === `/v2/actor-runs/${runId}`)).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("retains a genuine zero returned by the final cost read", async () => {
+      mockRun(async () => new Response(JSON.stringify({ data: { id: runId, status: "SUCCEEDED", usageTotalUsd: 0 } })));
+      const pending = new ApifyClient("fake-key").runActor("someone/actor", {}, options);
+      await vi.advanceTimersByTimeAsync(10_001);
+      const result = await pending;
+      expect(statusReads).toBe(2);
+      expect(result.usageTotalUsd).toBe(0);
+      expect(result.items).toEqual(items);
+    });
+
+    it.each([
+      () => new Response("Failed", { status: 503 }),
+      () => new Response("invalid JSON"),
+      () => new Response(JSON.stringify({ data: { id: runId, status: "SUCCEEDED" } })),
+      () => new Response(JSON.stringify({ data: { id: "another-run", status: "SUCCEEDED", usageTotalUsd: 0.029 } })),
+      () => new Response(JSON.stringify({ data: { id: runId, status: "RUNNING", usageTotalUsd: 0 } })),
+    ])("preserves results but makes the cost unknown when final usage cannot be confirmed %#", async (response) => {
+      mockRun(async () => response());
+      const pending = new ApifyClient("fake-key").runActor("someone/actor", {}, options);
+      await vi.advanceTimersByTimeAsync(10_001);
+      const result = await pending;
+      expect(result.items).toEqual(items);
+      expect(result.usageTotalUsd).toBeUndefined();
+      expect(fetchMock.mock.calls.filter(call => call[1]?.method === "POST")).toHaveLength(1);
+    });
+
+    it("cancels the settlement wait without launching or aborting a second run", async () => {
+      mockRun(async () => new Response("should not be read"));
+      const controller = new AbortController();
+      const outcome = new ApifyClient("fake-key").runActor("someone/actor", {}, { ...options, signal: controller.signal })
+        .then(value => ({ value, error: undefined }), error => ({ value: undefined, error }));
+      await vi.advanceTimersByTimeAsync(1);
+      controller.abort();
+      expect((await outcome).error).toMatchObject({ message: expect.stringMatching(/aborted/i) });
+      expect(statusReads).toBe(1);
+      expect(fetchMock.mock.calls.filter(call => call[1]?.method === "POST")).toHaveLength(1);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("cancels an in-flight final usage read", async () => {
+      mockRun(init => new Promise((_resolve, reject) => {
+        init!.signal!.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+      }));
+      const controller = new AbortController();
+      const outcome = new ApifyClient("fake-key").runActor("someone/actor", {}, { ...options, signal: controller.signal })
+        .then(value => ({ value, error: undefined }), error => ({ value: undefined, error }));
+      await vi.advanceTimersByTimeAsync(10_001);
+      controller.abort();
+      expect((await outcome).error).toMatchObject({ message: expect.stringMatching(/aborted/i) });
+      expect(statusReads).toBe(2);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("bounds a stalled final usage read to eight seconds and keeps the dataset", async () => {
+      mockRun(init => new Promise((_resolve, reject) => {
+        init!.signal!.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+      }));
+      const pending = new ApifyClient("fake-key").runActor("someone/actor", {}, options);
+      await vi.advanceTimersByTimeAsync(18_001);
+      const result = await pending;
+      expect(statusReads).toBe(2);
+      expect(result.items).toEqual(items);
+      expect(result.usageTotalUsd).toBeUndefined();
+      expect(vi.getTimerCount()).toBe(0);
+    });
+  });
+
   it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY])(
     "rejects invalid charge ceilings before starting an actor",
     async (maxTotalChargeUsd) => {

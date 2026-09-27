@@ -9,7 +9,7 @@ import {
   createCatalogTikTokQueryPlan,
   createTikTokQueryPlan,
 } from "./tiktok-query-plan";
-import { clampMaxSources } from "./theme-agents";
+import { isMarketCountry, isMarketSource, limitSourceItems } from "./source-availability";
 import { getSourceSelectionValidationError } from "./validation";
 import type { ModelImage } from "@/lib/chat-images";
 import { screenshotContextNote } from "@/lib/chat-images";
@@ -36,6 +36,7 @@ interface ThemeSourceSelection {
   query: string;
   focus: string;
   maxItems: number;
+  country?: string | null;
   tiktokQueries: Array<{
     lane: TikTokIntentLane;
     text: string;
@@ -101,6 +102,7 @@ function isThemeSource(value: unknown): value is ThemeSourceSelection {
     typeof value.query === "string" &&
     typeof value.focus === "string" &&
     typeof value.maxItems === "number" &&
+    (value.country === undefined || value.country === null || typeof value.country === "string") &&
     (value.tiktokQueries === null ||
       (Array.isArray(value.tiktokQueries) &&
         value.tiktokQueries.every(isTikTokQuery)))
@@ -152,6 +154,10 @@ function isSemanticallyValidPlan(
       if (!available.has(source.agentDefId)) return false;
       const definition = getAgentById(source.agentDefId);
       if (!definition) return false;
+      if (isMarketSource(definition.sourceId) && (
+        !isMarketCountry(source.country) || !source.query.trim() ||
+        source.query.length > 160 || source.query.trim().split(/\s+/).length > 12
+      )) return false;
       if (definition.sourceId !== "apify-tiktok") {
         if (source.tiktokQueries !== null) return false;
         continue;
@@ -202,6 +208,7 @@ function buildPlanResponseSchema(
                   query: { type: "string" },
                   focus: { type: "string" },
                   maxItems: { type: "integer" },
+                  country: { type: ["string", "null"] },
                   tiktokQueries: {
                     type: ["array", "null"],
                     minItems: 5,
@@ -232,6 +239,7 @@ function buildPlanResponseSchema(
                   "query",
                   "focus",
                   "maxItems",
+                  "country",
                   "tiktokQueries",
                 ],
                 additionalProperties: false,
@@ -282,6 +290,10 @@ Rules:
 - Use only available agents. Represent every selected source at least once across the plan; choose relevant methods without forcing every catalog method.
 - Use the latest clarified objective and corrections in CONTEXT to shape the themes, geography, audience, constraints, and requested deliverable. An open exploration can cover multiple opportunities without narrowing to one product.
 - Adapt every query to the theme, not a generic dump of the catalog.
+- For App Store and Meta Ads, query must be a concise searchable phrase (1-8 words, at most 160 characters), such as an app category, problem keyword or brand. Put research instructions in focus, never in query. Use the market's language.
+- When a specific app website is supplied, prefer its domain for Meta Ads to avoid homonyms; never invent a website. Domain queries and quoted phrases use exact-phrase search.
+- For App Store and Meta Ads, country MUST be an uppercase ISO 3166-1 alpha-2 code from the latest brief (France = FR, United States = US, United Kingdom = GB). Use US only if no country is specified. For multi-country research, create separate agents per country. For other sources, country must be null.
+- App Store and Meta Ads allow at most 50 results per agent. App Store reviews read recent reviews from up to three relevant apps. Ads are advertiser claims, not verified customer testimonials or proof of profitability.
 - "maxItems" is how many results that source should collect. Use the catalog default unless a theme needs more or less. Range 1-1000.
 - "tiktokQueries": null for every non-TikTok agent.
 ${availableAgents.some((agent) => agent.sourceId === "apify-tiktok") ? '- Include at most one "tiktok-signal-intelligence" agent in the whole plan. Its "tiktokQueries" must contain exactly one native-language query for each lane: pain, desire, workaround, purchase-intent, and contradiction. Do not duplicate lanes.' : ""}
@@ -299,6 +311,7 @@ Return STRICT JSON only, no prose, no markdown fences:
           "query": "...",
           "focus": "...",
           "maxItems": 20,
+          "country": ${isMarketSource(availableAgents[0].sourceId) ? '"US"' : "null"},
           "tiktokQueries": ${JSON.stringify(exampleTikTokQueries)}
         }
       ]
@@ -323,7 +336,7 @@ function mapSourceToPlannedAgent(
     typeof chosen.sourceParams.maxItems === "number"
       ? chosen.sourceParams.maxItems
       : 20;
-  const maxItems = clampMaxSources(source.maxItems || catalogMax);
+  const maxItems = limitSourceItems(chosen.sourceId, source.maxItems || catalogMax);
   const query = (source.query ?? chosen.queryTemplate).replace("{topic}", topic);
   const tiktokQueryPlan =
     chosen.sourceId === "apify-tiktok"
@@ -340,6 +353,7 @@ function mapSourceToPlannedAgent(
     sourceParamsOverride: {
       ...chosen.sourceParams,
       maxItems,
+      ...(isMarketSource(chosen.sourceId) ? { country: source.country } : {}),
     },
     tiktokQueryPlan,
     themeId: theme.id,

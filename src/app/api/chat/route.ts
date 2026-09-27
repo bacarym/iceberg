@@ -17,7 +17,7 @@ import {
   SAVE_DOCUMENT_PROMPT,
 } from "@/lib/chat-document-updates";
 import { generateId } from "@/lib/utils";
-import { DISCOVERY_PROMPT, DISCOVERY_REPLY_SCHEMA, isDiscoveryReply, isDiscoveryState } from "@/lib/discovery";
+import { DISCOVERY_PROMPT, DISCOVERY_REPLY_SCHEMA, isDiscoveryReply, normalizeDiscoveryState } from "@/lib/discovery";
 import type { DiscoveryState } from "@/types";
 
 // Version indicator
@@ -509,7 +509,8 @@ export async function POST(req: NextRequest) {
       );
     }
     const conversation = parsedMessages.messages;
-    if (previousDiscovery !== undefined && !isDiscoveryState(previousDiscovery)) {
+    const currentDiscovery = normalizeDiscoveryState(previousDiscovery);
+    if (previousDiscovery !== undefined && !currentDiscovery) {
       return NextResponse.json({ error: "Invalid discovery state" }, { status: 400 });
     }
 
@@ -623,7 +624,7 @@ ${researchReport.insights?.slice(0, 5).map((insight, i) => `${i + 1}. ${insight}
         modelId,
         system: DISCOVERY_PROMPT + SAVE_DOCUMENT_PROMPT +
           `\n\nJSON RESPONSE SCHEMA:\n${JSON.stringify(DISCOVERY_REPLY_SCHEMA)}` +
-          `\n\nCURRENT CONTEXT (latest user corrections take precedence):\n${JSON.stringify({ topic, discovery: previousDiscovery })}`,
+          `\n\nCURRENT CONTEXT (latest user corrections take precedence):\n${JSON.stringify({ topic, discovery: currentDiscovery })}`,
         messages: conversation,
         temperature: 0.7,
         schemaName: "discovery_reply",

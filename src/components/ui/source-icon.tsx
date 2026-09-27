@@ -3,6 +3,7 @@
 import { Icons } from "@/components/ui/icons";
 import { cn } from "@/lib/utils";
 import type { SourceId } from "@/types";
+import { Smartphone, Megaphone } from "lucide-react";
 
 type SourceKey = SourceId | "reddit" | "x" | "twitter" | "youtube" | "tiktok" | "ph" | "hn" | "web";
 
@@ -14,6 +15,10 @@ const SOURCE_ALIASES: Record<string, SourceId> = {
   twitter: "apify-twitter",
   "apify-youtube": "apify-youtube",
   youtube: "apify-youtube",
+  "app-store": "app-store",
+  "appstore": "app-store",
+  "apify-meta-ads": "apify-meta-ads",
+  "meta": "apify-meta-ads",
   "apify-tiktok": "apify-tiktok",
   tiktok: "apify-tiktok",
   "apify-producthunt": "apify-producthunt",
@@ -28,6 +33,8 @@ const SOURCE_NOUNS: Record<SourceId, string> = {
   "apify-reddit": "posts",
   "apify-twitter": "posts",
   "apify-youtube": "videos",
+  "app-store": "results",
+  "apify-meta-ads": "ads",
   "apify-tiktok": "videos",
   "apify-producthunt": "launches",
   "hn-algolia": "threads",
@@ -62,6 +69,10 @@ function BrandMark({
 
 function SourceGlyph({ sourceId }: { sourceId: SourceId }) {
   switch (sourceId) {
+    case "app-store":
+      return <Smartphone aria-label="App Store" className="text-[#147CE5]" />;
+    case "apify-meta-ads":
+      return <Megaphone aria-label="Meta Ads" className="text-[#0866FF]" />;
     case "apify-reddit":
       return (
         <BrandMark

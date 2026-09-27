@@ -1,5 +1,6 @@
 import { getAgentById } from "./catalog";
 import { estimateRunCost } from "./cost-estimator";
+import { isMarketSource, limitSourceItems } from "./source-availability";
 import type { ThemeAgentCard, ThemeSourceMark, ThemeSourceStatus } from "@/components/chat/research-theme-board";
 import type { AgentRunStatus, PlannedAgent, ResearchRun, SourceId } from "@/types";
 
@@ -30,6 +31,8 @@ const SOURCE_LABELS: Record<SourceId, string> = {
   "apify-reddit": "Reddit",
   "apify-twitter": "X",
   "apify-youtube": "YouTube",
+  "app-store": "App Store",
+  "apify-meta-ads": "Meta Ads",
   "apify-producthunt": "Product Hunt",
   "apify-tiktok": "TikTok",
   "hn-algolia": "Hacker News",
@@ -45,9 +48,9 @@ function mapAgentStatus(status: AgentRunStatus): ThemeSourceStatus {
 
 export function agentMaxItems(agent: PlannedAgent): number {
   const override = agent.sourceParamsOverride?.maxItems;
-  if (typeof override === "number") return clampMaxSources(override);
+  if (typeof override === "number") return limitSourceItems(agent.sourceId, override);
   const catalogMax = getAgentById(agent.agentDefId)?.sourceParams.maxItems;
-  if (typeof catalogMax === "number") return clampMaxSources(catalogMax);
+  if (typeof catalogMax === "number") return limitSourceItems(agent.sourceId, catalogMax);
   return 20;
 }
 
@@ -65,7 +68,7 @@ export function themesFromAgents(agents: PlannedAgent[]): ThemeAgentCard[] {
     const sources: ThemeSourceMark[] = group.agents.map((agent) => ({
       id: agent.id,
       sourceId: agent.sourceId,
-      label: SOURCE_LABELS[agent.sourceId],
+      label: [SOURCE_LABELS[agent.sourceId], isMarketSource(agent.sourceId) ? agent.sourceParamsOverride?.country : undefined].filter(Boolean).join(" · "),
       maxItems: agentMaxItems(agent),
       status: mapAgentStatus(agent.status),
       found: agent.result?.itemsCount,
@@ -92,7 +95,6 @@ export function applyMaxItemsToRun(
   agentId: string,
   maxItems: number,
 ): ResearchRun {
-  const nextMax = clampMaxSources(maxItems);
   const agents = run.agents.map((agent) =>
     agent.id !== agentId
       ? agent
@@ -100,7 +102,7 @@ export function applyMaxItemsToRun(
           ...agent,
           sourceParamsOverride: {
             ...agent.sourceParamsOverride,
-            maxItems: nextMax,
+            maxItems: limitSourceItems(agent.sourceId, maxItems),
           },
         },
   );
@@ -124,7 +126,7 @@ export function formatPlanForRevision(run: ResearchRun): string {
       const sources = theme.sources
         .map((source) => {
           const agent = run.agents.find((item) => item.id === source.id);
-          return `- ${agent?.agentDefId ?? source.sourceId}: up to ${source.maxItems} (${agent?.query ?? ""})`;
+          return `- ${agent?.agentDefId ?? source.sourceId}: up to ${source.maxItems} (${agent?.query ?? ""})${agent?.sourceParamsOverride?.country ? `; country: ${agent.sourceParamsOverride.country}` : ""}`;
         })
         .join("\n");
       return `Theme "${theme.title}":\n${sources}`;

@@ -1,11 +1,29 @@
 import { AGENT_CATALOG } from "@/lib/research/catalog";
 import type { DiscoveryState, SourceId } from "@/types";
+import { isActiveSourceId, RETIRED_SOURCE_IDS } from "@/lib/research/source-availability";
 
 const sourceIds = [...new Set(AGENT_CATALOG.map((agent) => agent.sourceId))];
 
 function isSourceList(value: unknown): value is SourceId[] {
   return Array.isArray(value) && value.every((id) => sourceIds.includes(id)) &&
     new Set(value).size === value.length;
+}
+
+export function normalizeDiscoveryState(value: unknown): DiscoveryState | undefined {
+  if (isDiscoveryState(value)) return value;
+  if (!value || typeof value !== "object") return undefined;
+  const state = value as DiscoveryState;
+  if (!Array.isArray(state.selectedSources) || !Array.isArray(state.recommendedSources)) return undefined;
+  const all = [...state.selectedSources, ...state.recommendedSources];
+  if (!all.every((id) => isActiveSourceId(id) || RETIRED_SOURCE_IDS.includes(id))) return undefined;
+  const selectionChanged = state.selectedSources.some((id) => !isActiveSourceId(id));
+  const normalized = {
+    ...state,
+    stage: selectionChanged && state.stage === "ready" ? "choosing_sources" as const : state.stage,
+    selectedSources: selectionChanged ? [] : state.selectedSources,
+    recommendedSources: state.recommendedSources.filter(isActiveSourceId),
+  };
+  return isDiscoveryState(normalized) ? normalized : undefined;
 }
 
 export function isDiscoveryState(value: unknown): value is DiscoveryState {
@@ -78,6 +96,7 @@ If the user declines, pauses or says "non, ne lance pas", do not infer agreement
 If the user changes scope enough to change source relevance, return to clarification or source choice as appropriate.
 allowWebFallback is false unless the user explicitly allows web search as a backup when a chosen platform fails. Choosing Web for research is not blanket fallback consent.
 Never enable unchosen sources. Preserve an established selection and fallback preference unless the user's new message changes them.
+Hacker News and Product Hunt are retired and cannot be selected, recommended or used, even if older conversation messages mention them. Offer the available sources instead.
 The user can modify the plan later; never invent a button or promise automatic collection.
 
 ## AVAILABLE METHODS (source IDs for the structured fields)

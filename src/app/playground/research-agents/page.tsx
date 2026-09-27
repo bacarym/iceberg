@@ -37,7 +37,7 @@ const PLAN_THEMES: ThemeAgentCard[] = [
     status: "ready",
     sources: [
       { id: "apify-tiktok", sourceId: "apify-tiktok", label: "TikTok", maxItems: 60, status: "ready" },
-      { id: "apify-producthunt", sourceId: "apify-producthunt", label: "Product Hunt", maxItems: 15, status: "ready" },
+      { id: "app-store", sourceId: "app-store", label: "App Store", maxItems: 15, status: "ready" },
     ],
   },
 ];
@@ -66,7 +66,9 @@ export default function ResearchAgentsPlaygroundPage() {
   const [refused, setRefused] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const themesRef = useRef(planThemes);
-  themesRef.current = planThemes;
+  useEffect(() => {
+    themesRef.current = planThemes;
+  }, [planThemes]);
 
   useEffect(() => {
     if (livePhase !== "running") return;
@@ -86,10 +88,6 @@ export default function ResearchAgentsPlaygroundPage() {
   }, [livePhase]);
 
   useEffect(() => {
-    if (livePhase === "plan") {
-      setElapsedSec(0);
-      return;
-    }
     if (livePhase !== "running") return;
     const timer = window.setInterval(() => {
       setElapsedSec((current) => current + 1);

@@ -23,6 +23,10 @@ function agent(partial: Partial<PlannedAgent> & Pick<PlannedAgent, "id">): Plann
 }
 
 describe("themesFromAgents", () => {
+  it("exposes the chosen App Store country and result cap in the plan", () => {
+    const themes = themesFromAgents([agent({ id: "apps-fr", sourceId: "app-store", agentDefId: "app-store-reviews", sourceParamsOverride: { country: "FR", maxItems: 300 } })]);
+    expect(themes[0].sources[0]).toMatchObject({ label: "App Store · FR", maxItems: 50 });
+  });
   it("groups catalog agents into themed cards with source icons and caps", () => {
     const themes = themesFromAgents([
       agent({

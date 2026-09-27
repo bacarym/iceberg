@@ -6,11 +6,14 @@ import type {
   ResearchRun,
   SourceId,
 } from "@/types";
+import { isActiveSourceId } from "./source-availability";
 
 const SOURCE_IDS: ReadonlySet<SourceId> = new Set([
   "apify-reddit",
   "apify-twitter",
   "apify-youtube",
+  "app-store",
+  "apify-meta-ads",
   "apify-producthunt",
   "apify-tiktok",
   "hn-algolia",
@@ -63,6 +66,7 @@ export function getSourceSelectionValidationError(
   allowedSources: unknown,
   allowWebFallback: unknown,
   mode: ResearchRun["mode"],
+  allowRetired = false,
 ): string | null {
   if (allowWebFallback !== undefined && typeof allowWebFallback !== "boolean") {
     return "allowWebFallback must be a boolean.";
@@ -77,6 +81,9 @@ export function getSourceSelectionValidationError(
   }
   if (new Set(allowedSources).size !== allowedSources.length) {
     return "Selected research sources must be unique.";
+  }
+  if (!allowRetired && !allowedSources.every(isActiveSourceId)) {
+    return "A selected research source is no longer available. Choose available sources and prepare a new plan.";
   }
   if (allowedSources.includes("apify-tiktok") && mode !== "deep") {
     return "TikTok Signal Intelligence is available only in deep mode.";
@@ -430,6 +437,7 @@ export function getResearchRunValidationError(
     value.allowedSources,
     value.allowWebFallback,
     value.mode,
+    true,
   );
   if (selectionError) return selectionError;
   if (

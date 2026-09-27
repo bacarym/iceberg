@@ -7,17 +7,17 @@ import {
 } from "./catalog";
 
 describe("agent catalog", () => {
-  it("exports 9 agents covering all 7 source types", () => {
-    expect(AGENT_CATALOG).toHaveLength(9);
+  it("exports 10 agents covering all 7 active source types", () => {
+    expect(AGENT_CATALOG).toHaveLength(10);
     const sourceIds = new Set(AGENT_CATALOG.map((a) => a.sourceId));
     expect(sourceIds).toEqual(
       new Set([
         "apify-reddit",
         "apify-twitter",
         "apify-youtube",
-        "apify-producthunt",
+        "app-store",
         "apify-tiktok",
-        "hn-algolia",
+        "apify-meta-ads",
         "tavily",
       ]),
     );
@@ -39,9 +39,9 @@ describe("agent catalog", () => {
       "apify-reddit",
       "apify-twitter",
       "apify-youtube",
-      "apify-producthunt",
+      "app-store",
       "apify-tiktok",
-      "hn-algolia",
+      "apify-meta-ads",
       "tavily",
     ]);
     for (const agent of AGENT_CATALOG) {

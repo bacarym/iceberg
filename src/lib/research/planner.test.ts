@@ -59,22 +59,24 @@ describe("planner", () => {
           query: "creator workflow complaints",
           focus: "repeated workflow pain",
           maxItems: 10,
+          country: null,
           tiktokQueries: null,
         },
       ],
     };
   }
 
-  function hnTheme() {
+  function appTheme() {
     return {
       id: "hn",
-      title: "Hacker News threads",
-      focus: "Forum debate",
+      title: "App reviews",
+      focus: "Recent app reviews",
       sources: [
         {
-          agentDefId: "hn-discussions",
+          agentDefId: "app-store-reviews",
           query: "budgeting apps",
-          focus: "HN debate",
+          focus: "Missing app features",
+          country: "FR",
           maxItems: 15,
           tiktokQueries: null,
         },
@@ -83,36 +85,38 @@ describe("planner", () => {
   }
 
   it.each([undefined, true])("restricts planner methods to selected sources and persists fallback %s", async (allowWebFallback) => {
-    const first = hnTheme();
-    const second = { ...hnTheme(), id: "hn-second", title: "Second HN theme" };
+    const first = appTheme();
+    const second = { ...appTheme(), id: "hn-second", title: "Second app theme" };
     mockOpenAiResponse(JSON.stringify({ themes: [first, second] }));
 
     const run = await generatePlan({
       projectId: "p1", topic: "creator workflows", mode: "quick",
-      modelId: "gpt-5.6-luna", allowedSources: ["hn-algolia"], allowWebFallback,
+      modelId: "gpt-5.6-luna", allowedSources: ["app-store"], allowWebFallback,
     });
 
-    expect(run.allowedSources).toEqual(["hn-algolia"]);
+    expect(run.allowedSources).toEqual(["app-store"]);
     expect(run.allowWebFallback).toBe(allowWebFallback ?? false);
-    expect(run.agents.every((agent) => agent.sourceId === "hn-algolia")).toBe(true);
+    expect(run.agents.every((agent) => agent.sourceId === "app-store")).toBe(true);
     const request = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
     const prompt = request.input;
-    expect(prompt).toContain('id: "hn-discussions"');
+    expect(prompt).toContain('id: "app-store-reviews"');
     expect(prompt).not.toContain('"reddit-complaints"');
     expect(prompt).not.toContain('"generic-web"');
     expect(request.text.format.schema.properties.themes.items.properties.sources.items.properties.agentDefId.enum)
-      .toEqual(["hn-discussions"]);
+      .toEqual(["app-store-reviews", "app-store-competitors"]);
   });
 
   it.each([
     { allowedSources: [] },
-    { allowedSources: ["hn-algolia", "hn-algolia"] },
+    { allowedSources: ["hn-algolia"] },
+    { allowedSources: ["apify-producthunt"] },
+    { allowedSources: ["app-store", "app-store"] },
     { allowedSources: ["unknown"] },
     { allowedSources: null },
     { allowedSources: ["apify-tiktok"] },
-    { allowedSources: ["hn-algolia"], allowWebFallback: "yes" },
+    { allowedSources: ["app-store"], allowWebFallback: "yes" },
   ])("rejects invalid source selection before any model call: %j", async (selection) => {
-    mockGeminiResponse(JSON.stringify({ themes: [webTheme(), hnTheme()] }));
+    mockGeminiResponse(JSON.stringify({ themes: [webTheme(), appTheme()] }));
     await expect(generatePlan({
       projectId: "p1", topic: "creator workflows", mode: "quick",
       modelId: "gemini-3.5-flash", ...selection,
@@ -120,11 +124,27 @@ describe("planner", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("passes the chosen country to both market sources and bounds their result count", async () => {
+    const app = appTheme();
+    const ads = { ...appTheme(), id: "ads", sources: [{ ...app.sources[0], agentDefId: "meta-ads-offers", maxItems: 500 }] };
+    mockOpenAiResponse(JSON.stringify({ themes: [app, ads] }));
+    const run = await generatePlan({ projectId: "p", topic: "Five simple apps in France", mode: "quick", modelId: "gpt-5.6-luna", allowedSources: ["app-store", "apify-meta-ads"] });
+    expect(run.agents.map(agent => agent.sourceParamsOverride?.country)).toEqual(["FR", "FR"]);
+    expect(run.agents[1].sourceParamsOverride?.maxItems).toBe(50);
+  });
+
+  it.each([null, "USA", "ZZ"])("rejects a market-source plan without a valid country: %s", async (country) => {
+    const app = appTheme();
+    const malformed = { ...app, sources: [{ ...app.sources[0], country }] };
+    mockOpenAiResponse(JSON.stringify({ themes: [malformed, { ...appTheme(), id: "second" }] }));
+    await expect(generatePlan({ projectId: "p", topic: "Apps in France", mode: "quick", modelId: "gpt-5.6-luna", allowedSources: ["app-store"] })).rejects.toThrow(/invalid structured output/i);
+  });
+
   it("rejects a model plan that includes an unselected source", async () => {
-    mockGeminiResponse(JSON.stringify({ themes: [webTheme(), hnTheme()] }));
+    mockGeminiResponse(JSON.stringify({ themes: [webTheme(), appTheme()] }));
     await expect(generatePlan({
       projectId: "p1", topic: "creator workflows", mode: "quick",
-      modelId: "gemini-3.5-flash", allowedSources: ["hn-algolia"],
+      modelId: "gemini-3.5-flash", allowedSources: ["app-store"],
     })).rejects.toThrow();
   });
 
@@ -132,8 +152,8 @@ describe("planner", () => {
     mockGeminiResponse(JSON.stringify({ themes: [webTheme(), webTheme("web-2")] }));
     await expect(generatePlan({
       projectId: "p1", topic: "creator workflows", mode: "quick",
-      modelId: "gemini-3.5-flash", allowedSources: ["hn-algolia", "tavily"],
-    })).rejects.toThrow(/selected sources.*hn-algolia/i);
+      modelId: "gemini-3.5-flash", allowedSources: ["app-store", "tavily"],
+    })).rejects.toThrow(/selected sources.*app-store/i);
   });
 
   it("allows a TikTok-only selection through one theme with one bounded agent", async () => {
@@ -141,6 +161,7 @@ describe("planner", () => {
       id: "tiktok", title: "Creator signals", focus: "Emerging demand",
       sources: [{ agentDefId: "tiktok-signal-intelligence", query: "creator workflows",
         focus: "creator needs", maxItems: 100,
+        country: null,
         tiktokQueries: createCatalogTikTokQueryPlan("creator workflows").queries.map(({ lane, text, language }) => ({ lane, text, language })),
       }],
     }] }));
@@ -158,16 +179,17 @@ describe("planner", () => {
   it("rejects duplicated TikTok agents that cannot be launched within the existing run limit", async () => {
     const source = {
       agentDefId: "tiktok-signal-intelligence", query: "creator workflows", focus: "creator needs", maxItems: 100,
+      country: null,
       tiktokQueries: createCatalogTikTokQueryPlan("creator workflows").queries.map(({ lane, text, language }) => ({ lane, text, language })),
     };
     mockGeminiResponse(JSON.stringify({ themes: [
       { id: "tiktok-1", title: "Creators", focus: "Needs", sources: [source] },
       { id: "tiktok-2", title: "Purchase signals", focus: "Intent", sources: [source] },
-      hnTheme(),
+      appTheme(),
     ] }));
     await expect(generatePlan({
       projectId: "p1", topic: "creator workflows", mode: "deep",
-      modelId: "gemini-3.5-flash", allowedSources: ["apify-tiktok", "hn-algolia"],
+      modelId: "gemini-3.5-flash", allowedSources: ["apify-tiktok", "app-store"],
     })).rejects.toThrow("invalid structured output");
   });
 
@@ -185,6 +207,7 @@ describe("planner", () => {
                 query: "Ledger problems firmware",
                 focus: "firmware bug complaints",
                 maxItems: 40,
+                country: null,
                 tiktokQueries: null,
               },
             ],
@@ -199,6 +222,7 @@ describe("planner", () => {
                 query: "Ledger review 2024 issues",
                 focus: "third-party reviews",
                 maxItems: 15,
+                country: null,
                 tiktokQueries: null,
               },
             ],
@@ -246,6 +270,7 @@ describe("planner", () => {
                 query: "Ledger problems",
                 focus: "complaints",
                 maxItems: 1001,
+                country: null,
                 tiktokQueries: null,
               },
             ],
@@ -268,7 +293,7 @@ describe("planner", () => {
   it("persists an explicitly selected Luna model on the draft", async () => {
     mockOpenAiResponse(
       JSON.stringify({
-        themes: [webTheme(), hnTheme()],
+        themes: [webTheme(), appTheme()],
       }),
     );
 
@@ -291,7 +316,7 @@ describe("planner", () => {
   it("defaults a direct legacy planner call without modelId to Luna", async () => {
     mockOpenAiResponse(
       JSON.stringify({
-        themes: [webTheme(), hnTheme()],
+        themes: [webTheme(), appTheme()],
       }),
     );
 
@@ -335,6 +360,7 @@ describe("planner", () => {
                 query: "applications budget tiktok",
                 focus: "Détecter les signaux d'intérêt pour les apps de budget",
                 maxItems: 100,
+                country: null,
                 tiktokQueries: [
               { lane: "pain", text: "problème budget application", language: "fr" },
               { lane: "desire", text: "je voudrais une app budget", language: "fr" },
@@ -357,7 +383,7 @@ describe("planner", () => {
               },
             ],
           },
-          hnTheme(),
+          appTheme(),
         ],
       }),
     );
@@ -401,11 +427,12 @@ describe("planner", () => {
                 query: "x",
                 focus: "y",
                 maxItems: 100,
+                country: null,
                 tiktokQueries: duplicate,
               },
             ],
           },
-          hnTheme(),
+          appTheme(),
         ],
       }),
     );
@@ -435,6 +462,7 @@ describe("planner", () => {
                 query: "x",
                 focus: "y",
                 maxItems: 10,
+                country: null,
                 tiktokQueries: null,
               },
             ],

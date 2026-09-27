@@ -10,6 +10,7 @@ import type {
 import { resolveAppModelIdStrict } from "@/lib/llm/models";
 import { mutateRun } from "./run-store";
 import { getSource } from "./sources";
+import { getAgentAvailabilityError } from "./source-availability";
 import {
   assertValidPlannedAgent,
   assertValidResearchRun,
@@ -33,9 +34,9 @@ const FALLBACK_DOMAINS: Partial<Record<SourceId, string[]>> = {
   "apify-reddit": ["reddit.com"],
   "apify-twitter": ["x.com", "twitter.com"],
   "apify-youtube": ["youtube.com"],
-  "apify-producthunt": ["producthunt.com"],
+  "app-store": ["apps.apple.com", "itunes.apple.com"],
+  "apify-meta-ads": ["facebook.com"],
   "apify-tiktok": ["tiktok.com"],
-  "hn-algolia": ["news.ycombinator.com"],
 };
 
 function buildFallbackQuery(agent: PlannedAgent): string {
@@ -57,6 +58,7 @@ function restrictFallbackItems(
       const url = new URL(item.url);
       return (
         (url.protocol === "https:" || url.protocol === "http:") &&
+        (sourceId !== "apify-meta-ads" || /^\/ads\/library\/?$/.test(url.pathname)) &&
         domains.some((domain) =>
           url.hostname === domain || url.hostname.endsWith(`.${domain}`),
         )
@@ -177,6 +179,8 @@ export async function runSingleAgent(
 ): Promise<void> {
   normalizeRunBoundary(run);
   assertValidPlannedAgent(agent);
+  const availabilityError = getAgentAvailabilityError(agent);
+  if (availabilityError) throw new Error(availabilityError);
   const selectionError = getAgentSourceSelectionError(agent, run);
   if (selectionError) throw new Error(selectionError);
   if (isCancelled(run, signal)) return;

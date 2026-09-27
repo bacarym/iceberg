@@ -14,7 +14,7 @@ import {
 import { generateId } from "@/lib/utils";
 import { productSpecToDocumentText } from "@/lib/format-document-content";
 import { getInitialDiscoveryRequest, shouldRejectIdeationWelcome } from "@/lib/ideation-welcome";
-import { isDiscoveryState } from "@/lib/discovery";
+import { isDiscoveryState, normalizeDiscoveryState } from "@/lib/discovery";
 import type { DiscoveryState } from "@/types";
 import type { Project, Phase, Message, Document, DocumentSection, DocumentContent, ResearchReport, ResearchProblem, SolutionState, ProductSpec, AgentDefinition } from "@/types";
 
@@ -174,6 +174,7 @@ async function requestWelcomeMessage(
 // Helper to serialize dates for storage
 const serializeProject = (project: Project): Project => ({
   ...project,
+  discovery: normalizeDiscoveryState(project.discovery),
   createdAt: new Date(project.createdAt),
   updatedAt: new Date(project.updatedAt),
   document: {

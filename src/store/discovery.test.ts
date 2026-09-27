@@ -15,6 +15,17 @@ describe("discovery persistence", () => {
   });
   afterEach(() => { vi.unstubAllGlobals(); });
 
+  it("recovers a saved retired-source choice before rendering and the next chat request", async () => {
+    const id = useProjectStore.getState().createProject("Five app ideas");
+    const retired: DiscoveryState = { ...choosing, stage: "ready", recommendedSources: ["hn-algolia"], selectedSources: ["hn-algolia"] };
+    useProjectStore.setState((state) => ({ projects: state.projects.map(project => project.id === id ? { ...project, discovery: retired } : project) }));
+    expect(useProjectStore.getState().getCurrentProject()?.discovery).toMatchObject({ stage: "choosing_sources", selectedSources: [] });
+    const provider = vi.fn().mockResolvedValue(Response.json({ message: "Où chercher ?", discovery: choosing, nextPhase: "research", documentUpdates: [] }));
+    vi.stubGlobal("fetch", provider);
+    await useProjectStore.getState().processUserMessage("Continue");
+    expect(JSON.parse(provider.mock.calls[0][1].body).discovery).toMatchObject({ stage: "choosing_sources", selectedSources: [], recommendedSources: [] });
+  });
+
   it.each([false, true])("sends the initial topic once, including a project stuck at the welcome: %s", async (hasOldWelcome) => {
     const prompt = "Trouve moi des problèmes émergents, au moins 5 idées d’apps simples pour le marché US, avec une concurrence pas trop saturée.";
     useProjectStore.getState().createProject(prompt);

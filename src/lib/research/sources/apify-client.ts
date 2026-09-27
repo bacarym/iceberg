@@ -4,6 +4,8 @@ export interface ApifyRunOpts {
   signal?: AbortSignal;
   build?: string;
   maxTotalChargeUsd?: number;
+  /** Re-read usage after a 10s settlement delay; unavailable costs stay undefined. */
+  confirmFinalUsage?: boolean;
 }
 
 export interface ApifyRunResult<T = unknown> {
@@ -31,6 +33,19 @@ const START_FALLBACK_STATUSES = new Set([401, 402, 403, 429]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
+}
+
+async function withAbort<T>(pending: Promise<T>, signal?: AbortSignal | null): Promise<T> {
+  if (!signal) return pending;
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      signal.removeEventListener("abort", onAbort);
+      reject(new DOMException("Apify request aborted", "AbortError"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    pending.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+    if (signal.aborted) onAbort();
+  });
 }
 
 function requestFailurePrefix(
@@ -89,6 +104,42 @@ export class ApifyClient {
     input: unknown,
     opts: ApifyRunOpts = {},
   ): Promise<ApifyRunResult<T>> {
+    const timeoutMs = opts.timeoutMs ?? 3 * 60 * 1000;
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+      throw new Error("Apify timeoutMs must be a positive finite number");
+    }
+    const controller = new AbortController();
+    let timedOut = false;
+    const onAbort = () => controller.abort();
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+    opts.signal?.addEventListener("abort", onAbort, { once: true });
+    if (opts.signal?.aborted) controller.abort();
+    try {
+      return await this.runActorWithDeadline<T>(actorId, input, { ...opts, signal: controller.signal });
+    } catch (error) {
+      if (timedOut) {
+        throw new ApifyRequestError(`Apify run timed out after ${timeoutMs}ms`,
+          error instanceof ApifyRequestError ? error.context : { stage: "status" });
+      }
+      if (opts.signal?.aborted) {
+        throw new ApifyRequestError("Apify run aborted by signal",
+          error instanceof ApifyRequestError ? error.context : { stage: "status" });
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      opts.signal?.removeEventListener("abort", onAbort);
+    }
+  }
+
+  private async runActorWithDeadline<T>(
+    actorId: string,
+    input: unknown,
+    opts: ApifyRunOpts,
+  ): Promise<ApifyRunResult<T>> {
     if (
       opts.maxTotalChargeUsd !== undefined &&
       (!Number.isFinite(opts.maxTotalChargeUsd) || opts.maxTotalChargeUsd <= 0)
@@ -138,13 +189,17 @@ export class ApifyClient {
     const abortRemote = async () => {
       if (abortRequested) return;
       abortRequested = true;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 1_000);
       try {
-        await fetch(
+        await withAbort(fetch(
           `${APIFY_BASE}/actor-runs/${encodeURIComponent(runId)}/abort?token=${encodeURIComponent(activeKey)}`,
-          { method: "POST" },
-        );
+          { method: "POST", signal: controller.signal },
+        ), controller.signal);
       } catch {
         // Best effort: preserve the original cancellation or timeout error.
+      } finally {
+        clearTimeout(timer);
       }
     };
 
@@ -254,28 +309,29 @@ export class ApifyClient {
       }
     }
 
-    if (!last.defaultDatasetId) {
-      return {
+    let items: T[] = [];
+    if (last.defaultDatasetId) {
+      const itemsResponse = await this.requestJson(
+        "items",
+        `${APIFY_BASE}/datasets/${last.defaultDatasetId}/items?token=${activeKey}&format=json`,
+        { signal: opts.signal },
         runId,
-        items: [],
-        computeUnits: last.computeUnits,
-        usageTotalUsd: last.usageTotalUsd,
-        status: last.status as ApifyRunResult["status"],
-      };
-    }
-    const itemsResponse = await this.requestJson(
-      "items",
-      `${APIFY_BASE}/datasets/${last.defaultDatasetId}/items?token=${activeKey}&format=json`,
-      { signal: opts.signal },
-      runId,
-    );
-    if (!Array.isArray(itemsResponse.value)) {
-      throw new ApifyRequestError(
-        "Apify items fetch returned malformed data",
-        { stage: "items", httpStatus: itemsResponse.httpStatus, runId },
       );
+      if (!Array.isArray(itemsResponse.value)) {
+        throw new ApifyRequestError(
+          "Apify items fetch returned malformed data",
+          { stage: "items", httpStatus: itemsResponse.httpStatus, runId },
+        );
+      }
+      items = itemsResponse.value as T[];
     }
-    const items = itemsResponse.value as T[];
+    if (opts.confirmFinalUsage) {
+      // Never discard successful collection just because the billing confirmation
+      // cannot fit its 10s settlement + 8s request within the original deadline.
+      last.usageTotalUsd = deadline - Date.now() >= 18_000
+        ? await this.confirmRunUsage(runId, activeKey, opts.signal)
+        : undefined;
+    }
 
     return {
       runId,
@@ -284,6 +340,62 @@ export class ApifyClient {
       usageTotalUsd: last.usageTotalUsd,
       status: "SUCCEEDED",
     };
+  }
+
+  private async confirmRunUsage(
+    runId: string,
+    apiKey: string,
+    signal?: AbortSignal,
+  ): Promise<number | undefined> {
+    const cancellation = () => new ApifyRequestError(
+      "Apify usage confirmation aborted by signal",
+      { stage: "status", runId },
+    );
+    // Apify documents that the first terminal response can still have preliminary
+    // costs. Re-read this same run after 10s; never start another paid run.
+    await new Promise<void>((resolve, reject) => {
+      const onAbort = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        reject(cancellation());
+      };
+      const timer = setTimeout(() => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve();
+      }, 10_000);
+      signal?.addEventListener("abort", onAbort, { once: true });
+      if (signal?.aborted) onAbort();
+    });
+
+    const controller = new AbortController();
+    const onAbort = () => controller.abort();
+    signal?.addEventListener("abort", onAbort, { once: true });
+    const timer = setTimeout(() => controller.abort(), 8_000);
+    try {
+      if (signal?.aborted) throw cancellation();
+      const response = await this.requestJson(
+        "status",
+        `${APIFY_BASE}/actor-runs/${encodeURIComponent(runId)}?token=${encodeURIComponent(apiKey)}`,
+        { signal: controller.signal, cache: "no-store" },
+        runId,
+      );
+      if (signal?.aborted) throw cancellation();
+      if (controller.signal.aborted) return undefined;
+      const data = isRecord(response.value) ? response.value.data : undefined;
+      if (
+        !isRecord(data) || data.id !== runId || data.status !== "SUCCEEDED" ||
+        typeof data.usageTotalUsd !== "number" || !Number.isFinite(data.usageTotalUsd) ||
+        data.usageTotalUsd < 0
+      ) return undefined;
+      return data.usageTotalUsd;
+    } catch {
+      if (signal?.aborted) throw cancellation();
+      // A billing read failure must not discard the successfully collected data.
+      return undefined;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    }
   }
 
   private async startActor(
@@ -421,7 +533,8 @@ export class ApifyClient {
     const prefix = requestFailurePrefix(stage);
     let response: Response;
     try {
-      response = await fetch(url, init);
+      if (init.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+      response = await withAbort(fetch(url, init), init.signal);
     } catch {
       throw new ApifyRequestError(`${prefix} failed`, { stage, runId });
     }
@@ -438,7 +551,7 @@ export class ApifyClient {
 
     try {
       return {
-        value: await response.json(),
+        value: await withAbort(response.json(), init.signal),
         httpStatus: response.status,
       };
     } catch {
